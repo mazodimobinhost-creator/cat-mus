@@ -5,9 +5,26 @@ A no-login music player with a Spotify-style look: search, 30-second previews, t
 ## Live
 
 - Play now (phone or computer, no install, no server): <https://mazodimobinhost-creator.github.io/cat-mus/>
+- Android app (APK): <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.0.apk>
 - Source code and the single-file build: <https://github.com/mazodimobinhost-creator/cat-mus>
 
 The live site is the single-file `cat-music.html` (published as `docs/index.html` on GitHub Pages). It runs without a server: search, 30-second previews, playlists, likes, history, local files, themes and both languages. Trending, moods, the made-for-you mix, radio, full remixes, lyrics, link playback, in-app video and accounts need the Node server; the app says so in its banner.
+
+## Android app (APK)
+
+- Download: <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.0.apk>
+- Release page: <https://github.com/mazodimobinhost-creator/cat-mus/releases>
+- Install: open the download link in the phone browser, download the file, open it, and allow "install unknown apps" for the browser when Android asks. Then open **Cat Music** from the app list.
+
+The Android app is a small native shell in `android/` (plain Android `WebView`, no extra framework):
+
+- It bundles `cat-music.html` inside the APK (`assets/cat-music.html`, served locally through `WebViewAssetLoader`) so the same single-file player opens at once with no server and no internet at first paint, with both languages and the dark Persian RTL UI. Search and previews still need the internet (iTunes API).
+- App name "Cat Music"; launcher icon is `public/icons/icon-192.png`; the notification icon is a vector cat.
+- Audio keeps playing with the screen off or the app in the background: audio runs in the WebView, and while a song plays a foreground service (`PlaybackService`) holds a partial wake lock and shows a simple ongoing notification with the song title and artist (tap it to return to the app).
+- The "add local file" button works: `onShowFileChooser` opens the Android document picker for audio files (multiple selection).
+- Hardware back closes the top sheet or dialog first, then steps back in the app's own history, and only exits from the start screen (press back twice). No address bar, no browser chrome; the status and navigation bars use the app's `#121212` background. External links open in the system browser.
+- Debug-signed release APK (installs with "install unknown apps"), `minSdk 24` (Android 7.0), `targetSdk 35` (Android 15).
+- Built by GitHub Actions: `.github/workflows/android.yml` runs on `workflow_dispatch` and on `v*` tags, rebuilds `cat-music.html`, copies it and the icon into `android/`, builds with Gradle 8.9 + Android Gradle Plugin 8.7.3, uploads the APK as a build artifact and attaches `cat-music-<tag>.apk` to the GitHub Release for the tag. Details: `android/README.md`.
 
 ## Run
 
@@ -96,6 +113,9 @@ public/               manifest, service worker, icons
 scripts/build-single.mjs, vite.single.config.js
 cat-music.html        generated single-file app
 shots/                screenshots of the main screens
+android/              Android WebView shell (MainActivity, PlaybackService, manifest, resources)
+docs/index.html       copy of cat-music.html served by GitHub Pages
+.github/workflows/    android.yml (APK build + release)
 ```
 
 ## API (summary)
@@ -125,4 +145,5 @@ shots/                screenshots of the main screens
 - Accounts use a cookie session; the single-file build served from a phone has no accounts (no server), and the app says so.
 - No email/password reset for accounts: keep the password safe.
 - The service worker (PWA install, offline shell) exists only in the hosted build, not in `cat-music.html`.
+- The Android APK is built in GitHub Actions. The APK was checked to exist and be signed; the app itself was not run on a physical phone in this environment, so background playback with the screen off, the notification, the system file picker and the hardware back button still need a check on a real device. The notification has no play/pause buttons (tap it to open the app). The APK is signed with the Android debug key, which is fine for sideloading but not for the Play Store. Accounts and the server-only features (trending, moods, mixes, lyrics, links, in-app video) are not available in the app unless a server address is set in Settings.
 - `file://` pages and static hosting differ in one detail: browsers block cookies for `file://`, so accounts and the audio proxy are the only parts that really need a server origin. Everything listed under "works from a plain file" was verified over a static server without `/api` (the same conditions as a plain file).
