@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White cat silhouette used as the small icon of the playback notification (same shape as public/favicon.svg). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M14,30 L12,12 L25,21 Q32,18 39,21 L52,12 L50,30 Q54,36 53,42 Q50,54 32,54 Q14,54 11,42 Q10,36 14,30 Z" />
+</vector>

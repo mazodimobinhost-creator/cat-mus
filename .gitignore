@@ -12,3 +12,8 @@ data/video-cache.json
 data/*.tmp
 *.mp3
 shot-*.png
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+dist-android/

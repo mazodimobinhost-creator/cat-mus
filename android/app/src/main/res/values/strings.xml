@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cat Music</string>
+    <string name="channel_name">Playback</string>
+    <string name="channel_desc">Shows the song that is playing in Cat Music.</string>
+    <string name="pick_audio">Choose audio files</string>
+    <string name="press_again_exit">Press back again to exit</string>
+    <string name="playing_now">Playing</string>
+</resources>
