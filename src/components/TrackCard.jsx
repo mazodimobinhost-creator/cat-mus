@@ -78,7 +78,19 @@ export default function TrackCard({ track, list, index, label, badge, radio }) {
       </div>
       <div className="card-title" title={track.title}>{track.title}</div>
       <div className="card-sub" title={track.artist}>
-        <span dir="auto">{track.artist}</span>
+        {track.artist ? (
+          <button
+            type="button"
+            className="card-artist-btn"
+            dir="auto"
+            onClick={(e) => {
+              e.stopPropagation();
+              p.openArtist(track.artist);
+            }}
+          >
+            {track.artist}
+          </button>
+        ) : null}
         {track.quality === 'high' && track.preview && <span className="badge-hq badge-hq--sm" title={t('card.hqTitle')}>HQ</span>}
       </div>
     </article>

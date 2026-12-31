@@ -185,18 +185,31 @@ async function searchDeezer(q, limit) {
 
 export { searchItunes, searchDeezer };
 
+/** True when the track really matches the query: every query word is in the title, artist or album line. */
+export function matchesQuery(track, query) {
+  const tokens = cleanText(query)
+    .split(' ')
+    .filter((w) => w.length > 0);
+  if (!tokens.length) return true;
+  const hay = `${cleanText(track.title)} ${cleanText(track.artist)} ${cleanText(track.album)}`;
+  return tokens.every((tok) => hay.includes(tok));
+}
+
 /** Unified search across iTunes + Deezer. One source failing does not break the other. */
 export async function searchAll(q, limit = 50) {
   const query = String(q || '').trim().slice(0, 120);
   if (!query) return [];
-  const [it, dz] = await Promise.allSettled([searchItunes(query, 25), searchDeezer(query, 25)]);
+  const want = Math.min(100, Math.max(limit, 30));
+  const [it, dz] = await Promise.allSettled([searchItunes(query, Math.min(50, want)), searchDeezer(query, Math.min(50, want))]);
   const lists = [];
   if (it.status === 'fulfilled') lists.push(it.value);
   else console.warn('[search] itunes failed:', it.reason?.message);
   if (dz.status === 'fulfilled') lists.push(dz.value);
   else console.warn('[search] deezer failed:', dz.reason?.message);
   if (!lists.length) throw new Error('All catalog sources failed');
-  return mergeTracks(lists, limit);
+  // Only real matches: no random unrelated artists mixed into the list.
+  const filtered = mergeTracks(lists, Math.min(200, want * 2)).filter((t) => matchesQuery(t, query));
+  return filtered.slice(0, want);
 }
 
 // ---- Remix discovery ----

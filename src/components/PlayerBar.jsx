@@ -181,7 +181,7 @@ export default function PlayerBar() {
       </footer>
 
       {/* ---------- Mobile mini player ---------- */}
-      <div className="miniplayer" aria-label={t('pb.mini')}>
+      <div className={cls('miniplayer', isPlaying && 'is-playing')} aria-label={t('pb.mini')}>
         <div className="mini-progress" aria-hidden="true">
           <span style={{ width: `${pct}%` }} />
         </div>

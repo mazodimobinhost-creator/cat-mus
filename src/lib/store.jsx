@@ -15,6 +15,7 @@ import {
   apiLogin,
   apiLogout,
   getArtistNew,
+  scMatchTrack,
   serverlessMode,
   deviceAccountsMode,
 } from './api.js';
@@ -417,6 +418,23 @@ function reducer(state, a) {
       return { ...state, repeat: state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off' };
     case 'SET_RADIO':
       return { ...state, radio: !!a.value };
+    case 'ATTACH_SC': {
+      // A full-length SoundCloud upload was found for the current catalog track.
+      const entries = state.entries.map((e) =>
+        e.uid === a.uid ? { ...e, track: a.match ? { ...e.track, scUrl: a.match.scUrl, scId: a.match.scId, scFull: true, scDone: true } : { ...e.track, scDone: true, scMiss: true } } : e
+      );
+      if (!a.match) return { ...state, entries };
+      const tr = entries.find((e) => e.uid === a.uid)?.track;
+      return {
+        ...state,
+        entries,
+        mode: 'soundcloud',
+        currentTime: 0,
+        duration: 0,
+        video: IDLE_VIDEO,
+        sc: { ...IDLE_SC, status: 'loading', url: a.match.scUrl, title: tr?.title || a.match.title || '' },
+      };
+    }
     default:
       return state;
   }
@@ -538,11 +556,20 @@ export function PlayerProvider({ children }) {
   const [view, setView] = useState('home');
   const [playlistId, setPlaylistId] = useState(null);
   const [collection, setCollection] = useState(null);
+  const [artistName, setArtistName] = useState('');
+  const [remixTrack, setRemixTrack] = useState(null);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const navigate = useCallback((v) => {
     setView(v);
     if (v !== 'collection') setCollection(null);
+  }, []);
+  const openArtist = useCallback((name) => {
+    const n = String(name || '').trim();
+    if (!n) return;
+    setArtistName(n);
+    setCollection(null);
+    setView('artist');
   }, []);
   const openPlaylist = useCallback((id) => {
     setPlaylistId(id);
@@ -1410,7 +1437,7 @@ export function PlayerProvider({ children }) {
     }
     if (s.mode === 'soundcloud') {
       audio.pause();
-      if (tr.source !== 'soundcloud' || !tr.scUrl) {
+      if (!tr.scUrl) {
         dispatch({ type: 'SET_MODE', mode: 'audio' });
         return;
       }
@@ -1422,7 +1449,8 @@ export function PlayerProvider({ children }) {
     lastVidRef.current = null;
     stopYt();
     stopSc();
-    if (tr.source === 'soundcloud') {
+    if (tr.scUrl) {
+      // Already matched to a full SoundCloud track earlier: go back to it.
       dispatch({ type: 'SET_MODE', mode: 'soundcloud' });
       return;
     }
@@ -1450,6 +1478,24 @@ export function PlayerProvider({ children }) {
           return;
         }
       } else {
+        // Full-length SoundCloud track first (title + artist + duration match). Falls back to the
+        // 30-second catalog preview when there is no match or no server.
+        if (!tr.scDone && !tr.videoOnly && tr.source !== 'local' && tr.source !== 'soundcloud' && !serverlessMode()) {
+          let m = null;
+          let asked = false;
+          try {
+            m = await scMatchTrack(tr);
+            asked = true;
+          } catch (e) {
+            if (!e?.serverNeeded) console.warn('[soundcloud] match request failed:', tr.artist, '-', tr.title, e?.message || e);
+          }
+          if (seq !== audioSeqRef.current || stateRef.current.order[stateRef.current.pos] !== entryUid) return;
+          if (m && m.match && m.match.scUrl) {
+            dispatch({ type: 'ATTACH_SC', uid: entryUid, match: m.match });
+            return;
+          }
+          if (asked) dispatch({ type: 'ATTACH_SC', uid: entryUid, match: null });
+        }
         const pick = pickPreview(tr, st.quality);
         if (!pick.url) {
           notify(t('t.noAudio'));
@@ -1614,7 +1660,7 @@ export function PlayerProvider({ children }) {
       }
       startVideoSearch(tr);
     } else if (s.mode === 'soundcloud') {
-      if (tr.source !== 'soundcloud' || !tr.scUrl) {
+      if (!tr.scUrl) {
         dispatch({ type: 'SET_MODE', mode: 'audio' });
         return;
       }
@@ -2848,9 +2894,13 @@ export function PlayerProvider({ children }) {
       view,
       playlistId,
       collection,
+      artistName,
+      remixTrack,
+      setRemixTrack,
       navigate,
       openPlaylist,
       openCollection,
+      openArtist,
       playList: playListFinal,
       playTrack,
       playNext,
@@ -2934,6 +2984,9 @@ export function PlayerProvider({ children }) {
       view,
       playlistId,
       collection,
+      artistName,
+      openArtist,
+      remixTrack,
       sleepAt,
       linkBusy,
       isLikedCurrent,

@@ -13,6 +13,8 @@ import { getMoods, warmMoods } from './moods.js';
 import { buildMix, getRadio, artistNew } from './mix.js';
 import { getLyrics } from './lyrics.js';
 import { resolveLink } from './links.js';
+import { scSearch, scMatch, scHealth } from './soundcloud.js';
+import { getArtist } from './artist.js';
 import {
   registerUser,
   loginUser,
@@ -51,7 +53,7 @@ app.use((req, res, next) => {
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, name: 'Cat Music', version: 2, time: new Date().toISOString() });
+  res.json({ ok: true, name: 'Cat Music', version: 3, time: new Date().toISOString() });
 });
 
 // ---------- Catalog ----------
@@ -59,12 +61,55 @@ app.get('/api/search', ah(async (req, res) => {
   const q = String(req.query.q || '').trim();
   if (!q) return res.json({ query: '', tracks: [] });
   try {
-    const tracks = await searchAll(q, 50);
+    const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 60));
+    const tracks = await searchAll(q, limit);
     res.set('Cache-Control', 'public, max-age=300');
     res.json({ query: q, tracks });
   } catch (e) {
     console.error('[search] failed:', e.message);
     res.status(502).json({ error: 'search_failed', message: 'جستجو در حال حاضر در دسترس نیست.' });
+  }
+}));
+
+// ---------- SoundCloud (full-length tracks through the official SoundCloud widget) ----------
+app.get('/api/sc/search', ah(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ query: '', tracks: [] });
+  try {
+    const tracks = await scSearch(q, Math.min(40, Number(req.query.limit) || 24));
+    res.set('Cache-Control', 'public, max-age=1800');
+    res.json({ query: q, tracks });
+  } catch (e) {
+    console.warn('[soundcloud] search endpoint failed:', e.message);
+    res.status(502).json({ error: 'soundcloud_failed', message: 'SoundCloud در دسترس نیست.', tracks: [] });
+  }
+}));
+
+app.get('/api/sc/match', ah(async (req, res) => {
+  const title = String(req.query.title || '').slice(0, 160);
+  const artist = String(req.query.artist || '').slice(0, 160);
+  const duration = Number(req.query.duration) || 0;
+  if (!title) return res.json({ match: null });
+  const out = await scMatch({ title, artist, duration });
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.json({ match: out.match || null });
+}));
+
+app.get('/api/sc/health', ah(async (req, res) => {
+  res.json(await scHealth());
+}));
+
+// ---------- Artist discography ----------
+app.get('/api/artist', ah(async (req, res) => {
+  const name = String(req.query.name || '').trim().slice(0, 100);
+  if (!name) return res.status(400).json({ error: 'bad_request', tracks: [] });
+  try {
+    const data = await getArtist(name);
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.json(data);
+  } catch (e) {
+    console.warn('[artist] failed:', e.message);
+    res.status(502).json({ error: 'artist_failed', message: 'دریافت آهنگ‌های این خواننده ممکن نشد.', tracks: [] });
   }
 }));
 

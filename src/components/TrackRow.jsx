@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause, Video, Heart, MoreHorizontal, ListPlus, ListEnd, Plus, Trash2, Check, Radio, DownloadCloud, Cloud, Youtube, Music2, HardDrive } from 'lucide-react';
+import { Play, Pause, Video, Heart, MoreHorizontal, ListPlus, ListEnd, Plus, Trash2, Check, Radio, DownloadCloud, Cloud, Youtube, Music2, HardDrive, Sparkles } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
 import { num, formatTime, yearOf, cls } from '../lib/utils.js';
 import CatPlaceholder from './CatPlaceholder.jsx';
@@ -99,7 +99,20 @@ export default function TrackRow({ track, index, list, listLabel, showAlbum = tr
         <span className="row-text">
           <span className="row-title" dir="auto">{track.title}</span>
           <span className="row-artist">
-            <span dir="auto">{track.artist}</span>
+            {track.artist ? (
+              <button
+                type="button"
+                className="row-artist-btn"
+                dir="auto"
+                title={t('artist.open', { name: track.artist })}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.openArtist(track.artist);
+                }}
+              >
+                {track.artist}
+              </button>
+            ) : null}
             {track.explicit && <span className="explicit" title={t('row.explicit')}>E</span>}
           </span>
         </span>
@@ -141,6 +154,14 @@ export default function TrackRow({ track, index, list, listLabel, showAlbum = tr
               {list?.length > 1 && (
                 <button type="button" role="menuitem" onClick={() => { startRadio(list, index, `${t('pb.radio')}: ${track.title}`); setMenuOpen(false); }}>
                   <Radio size={16} /> {t('row.radioFrom')}
+                </button>
+              )}
+              <button type="button" role="menuitem" onClick={() => { p.setRemixTrack(track); setMenuOpen(false); }}>
+                <Sparkles size={16} /> {t('remix.menu')}
+              </button>
+              {track.artist && (
+                <button type="button" role="menuitem" onClick={() => { p.openArtist(track.artist); setMenuOpen(false); }}>
+                  <Music2 size={16} /> {t('artist.open', { name: track.artist })}
                 </button>
               )}
               {canVideo && (

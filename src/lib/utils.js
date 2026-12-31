@@ -82,7 +82,7 @@ export function heroBg(seed) {
   return `linear-gradient(180deg, ${c.top} 0%, ${c.mid} 44%, var(--bg) 100%)`;
 }
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 
 /** Short vibration for taps (Android WebView / mobile browsers). Silent where unsupported. */
 export function haptic(ms = 8) {

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search as SearchIcon, X, Link2, Loader2, RefreshCw, Play, Pause, Sparkles } from 'lucide-react';
+import { Search as SearchIcon, X, Link2, Loader2, RefreshCw, Play, Pause, Sparkles, Cloud } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
-import { searchTracks, searchRemixes } from '../lib/api.js';
+import { searchTracks, searchRemixes, scSearchTracks } from '../lib/api.js';
 import { GENRE_CHIPS, SUGGESTIONS } from '../lib/i18n.js';
 import TrackRow from '../components/TrackRow.jsx';
 import TrackCard from '../components/TrackCard.jsx';
@@ -28,6 +28,9 @@ export default function Search() {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('songs');
   const [songs, setSongs] = useState([]);
+  const [extra, setExtra] = useState([]); // more full-length SoundCloud tracks loaded with "load more"
+  const [moreStatus, setMoreStatus] = useState('idle'); // idle | loading | ok | error | done
+  const [showAll, setShowAll] = useState(false);
   const [remixes, setRemixes] = useState([]);
   const [status, setStatus] = useState('idle'); // idle | loading | ok | error
   const [remixStatus, setRemixStatus] = useState('idle');
@@ -90,8 +93,11 @@ export default function Search() {
     setActiveQ(q);
     if (whichTab === 'songs') {
       setStatus('loading');
+      setExtra([]);
+      setMoreStatus('idle');
+      setShowAll(false);
       try {
-        const d = await searchTracks(q);
+        const d = await searchTracks(q, undefined, 60);
         if (req !== reqRef.current) return;
         setSongs(Array.isArray(d) ? d : d?.tracks || []);
         setStatus('ok');
@@ -115,9 +121,33 @@ export default function Search() {
     }
   }
 
+  const allSongs = [...songs, ...extra];
+  const visibleSongs = showAll ? allSongs : allSongs.slice(0, 30);
+  const loadMoreSc = async () => {
+    const q = (activeQ || query).trim();
+    if (!q || moreStatus === 'loading') return;
+    setMoreStatus('loading');
+    try {
+      const d = await scSearchTracks(q, 24);
+      const have = new Set(allSongs.map((tr) => tr.id));
+      const fresh = (d?.tracks || []).filter((tr) => tr && !have.has(tr.id));
+      setExtra((prev) => {
+        const seen = new Set([...songs, ...prev].map((tr) => tr.id));
+        return [...prev, ...fresh.filter((tr) => !seen.has(tr.id))];
+      });
+      setShowAll(true);
+      setMoreStatus(fresh.length ? 'ok' : 'done');
+    } catch {
+      setMoreStatus('error');
+    }
+  };
+
   const clear = () => {
     setQuery('');
     setSongs([]);
+    setExtra([]);
+    setMoreStatus('idle');
+    setShowAll(false);
     setRemixes([]);
     setStatus('idle');
     setRemixStatus('idle');
@@ -227,10 +257,10 @@ export default function Search() {
               <section className="sec">
                 <div className="sec-head">
                   <h2>{t('search.results', { q: activeQ || query.trim() })}</h2>
-                  {status === 'ok' && songs.length > 0 && (
+                  {status === 'ok' && allSongs.length > 0 && (
                     <span className="sec-hint">
-                      {t('search.songsCount', { n: num(songs.length) })}
-                      <button type="button" className="sec-more" onClick={() => playList(songs, 0, { label: t('search.results', { q: activeQ || query.trim() }) })}>
+                      {t('search.songsCount', { n: num(allSongs.length) })}
+                      <button type="button" className="sec-more" onClick={() => playList(allSongs, 0, { label: t('search.results', { q: activeQ || query.trim() }) })}>
                         <Play size={13} fill="currentColor" className="flip-rtl" /> {t('home.playAll')}
                       </button>
                     </span>
@@ -263,20 +293,36 @@ export default function Search() {
                     <span>{t('search.emptyHint')}</span>
                   </div>
                 )}
-                {status === 'ok' && songs.length > 0 && (
-                  <div className="track-list">
-                    <div className="list-head">
-                      <span className="lh-index">#</span>
-                      <span>{t('search.tabSongs')}</span>
-                      <span className="lh-album">{t('card.radioTitle')}</span>
-                      <span className="lh-source">iTunes · Deezer</span>
-                      <span className="lh-dur">⏱</span>
-                      <span />
+                {status === 'ok' && allSongs.length > 0 && (
+                  <>
+                    <div className="track-list">
+                      <div className="list-head">
+                        <span className="lh-index">#</span>
+                        <span>{t('search.tabSongs')}</span>
+                        <span className="lh-album">{t('card.radioTitle')}</span>
+                        <span className="lh-source">iTunes · Deezer · SoundCloud</span>
+                        <span className="lh-dur">⏱</span>
+                        <span />
+                      </div>
+                      {visibleSongs.map((tr, i) => (
+                        <TrackRow key={`${tr.id}-${i}`} track={tr} index={i} list={visibleSongs} listLabel={t('search.results', { q: activeQ || query.trim() })} />
+                      ))}
                     </div>
-                    {songs.map((tr, i) => (
-                      <TrackRow key={`${tr.id}-${i}`} track={tr} index={i} list={songs} listLabel={t('search.results', { q: activeQ || query.trim() })} />
-                    ))}
-                  </div>
+                    <div className="see-all-row">
+                      {!showAll && allSongs.length > 30 && (
+                        <button type="button" className="btn btn-ghost btn-mini see-all-btn" onClick={() => setShowAll(true)}>
+                          {t('search.seeAll', { n: num(allSongs.length) })}
+                        </button>
+                      )}
+                      {serverless ? null : (
+                        <button type="button" className="btn btn-ghost btn-mini see-all-btn" onClick={loadMoreSc} disabled={moreStatus === 'loading' || moreStatus === 'done'}>
+                          {moreStatus === 'loading' ? <Loader2 size={14} className="spin" /> : <Cloud size={14} />}
+                          {moreStatus === 'done' ? t('search.moreScDone') : t('search.moreSc')}
+                        </button>
+                      )}
+                      {moreStatus === 'error' && <span className="see-all-err">{t('search.moreScFail')}</span>}
+                    </div>
+                  </>
                 )}
               </section>
             ) : (

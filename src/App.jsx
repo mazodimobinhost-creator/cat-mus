@@ -9,11 +9,13 @@ import QueueList from './components/QueueList.jsx';
 import SettingsModal from './components/SettingsModal.jsx';
 import AccountModal from './components/AccountModal.jsx';
 import PlaylistModal from './components/PlaylistModal.jsx';
+import RemixSheet from './components/RemixSheet.jsx';
 import Home from './views/Home.jsx';
 import Search from './views/Search.jsx';
 import Library from './views/Library.jsx';
 import PlaylistView from './views/PlaylistView.jsx';
 import CollectionView from './views/CollectionView.jsx';
+import Artist from './views/Artist.jsx';
 import { cls } from './lib/utils.js';
 
 const NAV = [
@@ -40,19 +42,18 @@ function StandaloneBanner({ onClose }) {
 
 export default function App() {
   const p = usePlayer();
-  const { view, playlistId, collection, navigate, openPlaylist, openCollection, openPlaylist: _op, t, lang, serverless, settings, updateSettings, user, setAccountOpen, setSettingsOpen, settingsOpen, accountOpen, toasts, dismissToast, nowPlayingOpen, queueOpen, setQueueOpen, playlists, state, stopRadio } = p;
+  const { view, playlistId, collection, artistName, openArtist, navigate, openPlaylist, openCollection, openPlaylist: _op, t, lang, serverless, settings, updateSettings, user, setAccountOpen, setSettingsOpen, settingsOpen, accountOpen, toasts, dismissToast, nowPlayingOpen, queueOpen, setQueueOpen, playlists, state, stopRadio } = p;
   const [saClosed, setSaClosed] = useState(false);
   const [plModal, setPlModal] = useState(false);
   const [canBack, setCanBack] = useState(false);
   const [canFwd, setCanFwd] = useState(false);
-  const [miniDown, setMiniDown] = useState(false);
   const mainRef = useRef(null);
 
   // ---- view history for the back / forward buttons ----
   const colKey = collection ? `${collection.kind || ''}|${collection.title || ''}` : '';
-  const curKey = `${view}|${playlistId || ''}|${colKey}`;
+  const curKey = `${view}|${playlistId || ''}|${colKey}|${view === 'artist' ? artistName : ''}`;
   const lastKeyRef = useRef(curKey);
-  const stackRef = useRef([{ view, playlistId, collection, key: curKey }]);
+  const stackRef = useRef([{ view, playlistId, collection, artistName, key: curKey }]);
   const idxRef = useRef(0);
   const skipPushRef = useRef(false);
 
@@ -69,41 +70,15 @@ export default function App() {
       refreshFlags();
       return;
     }
-    stackRef.current = [...stackRef.current.slice(0, idxRef.current + 1), { view, playlistId, collection, key: curKey }];
+    stackRef.current = [...stackRef.current.slice(0, idxRef.current + 1), { view, playlistId, collection, artistName, key: curKey }];
     idxRef.current = stackRef.current.length - 1;
     refreshFlags();
   }, [curKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Scroll to top on view change
+  // Scroll to top on view change. The mini player NEVER hides while scrolling.
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
-    setMiniDown(false);
   }, [curKey]);
-
-  // Mobile: the mini player slides away while scrolling down a list and returns on scroll up.
-  useEffect(() => {
-    const el = mainRef.current;
-    if (!el) return undefined;
-    let last = el.scrollTop;
-    let raf = 0;
-    const onScroll = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        const y = el.scrollTop;
-        const dy = y - last;
-        if (y < 80) setMiniDown(false);
-        else if (dy > 6) setMiniDown(true);
-        else if (dy < -6) setMiniDown(false);
-        last = y;
-      });
-    };
-    el.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      el.removeEventListener('scroll', onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, []);
 
   // Document title follows the language
   useEffect(() => {
@@ -119,7 +94,8 @@ export default function App() {
     else if (e.view === 'collection') {
       navigate('collection');
       openCollection(e.collection);
-    } else navigate(e.view);
+    } else if (e.view === 'artist') openArtist(e.artistName);
+    else navigate(e.view);
   };
   const goBack = () => {
     if (idxRef.current <= 0) return;
@@ -146,6 +122,8 @@ export default function App() {
         return <PlaylistView />;
       case 'collection':
         return <CollectionView />;
+      case 'artist':
+        return <Artist />;
       case 'home':
       default:
         return <Home />;
@@ -153,7 +131,7 @@ export default function App() {
   };
 
   return (
-    <div className={cls('app', miniDown && 'mini-down')}>
+    <div className="app">
       {/* ---------- Sidebar (desktop) ---------- */}
       <aside className="sidebar">
         <button type="button" className="brand" onClick={() => navigate('home')} aria-label={t('app.name')}>
@@ -250,6 +228,14 @@ export default function App() {
             <span>{t(key)}</span>
           </button>
         ))}
+        <button type="button" className={cls('mnav-item mnav-settings', settingsOpen && 'is-active')} onClick={() => setSettingsOpen(true)} aria-label={t('nav.settings')}>
+          <SettingsIcon size={22} />
+          <span>{t('nav.settings')}</span>
+        </button>
+        <button type="button" className="mnav-item mnav-me" onClick={() => setAccountOpen(true)} aria-label={t('top.profile')}>
+          {user ? <span className="profile-avatar">{(user.username || '?').slice(0, 1).toUpperCase()}</span> : <User size={22} />}
+          <span>{user ? user.username : t('nav.me')}</span>
+        </button>
       </nav>
 
       {/* ---------- Queue drawer ---------- */}
@@ -264,6 +250,7 @@ export default function App() {
 
       {/* ---------- Overlays ---------- */}
       {nowPlayingOpen && <NowPlaying />}
+      <RemixSheet />
       <SettingsModal />
       <AccountModal />
       <PlaylistModal open={plModal} onClose={() => setPlModal(false)} onCreated={(pl) => pl && openPlaylist(pl.id)} />

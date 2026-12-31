@@ -446,6 +446,22 @@ const FA = {
 
   // standalone / plain-file mode
   'sa.bannerTitle': 'نسخه تک‌فایلی (بدون سرور)',
+  'sa.artistHint': 'برای لیست کامل آهنگ‌های خواننده، آدرس سرور را در تنظیمات وارد کن.',
+
+  // v1.0.2 — artist pages, remixes sheet, SoundCloud search
+  'nav.me': 'پروفایل',
+  'artist.kicker': 'خواننده',
+  'artist.open': 'آهنگ‌های {name}',
+  'artist.failed': 'دریافت آهنگ‌های این خواننده ممکن نشد.',
+  'artist.empty': 'آهنگی از {name} پیدا نشد.',
+  'artist.emptyHint': 'املای نام خواننده را بررسی کن یا نام کامل‌تری بنویس.',
+  'remix.title': 'ریمیکس‌ها',
+  'remix.menu': 'ریمیکس‌ها',
+  'remix.label': 'ریمیکس‌های {title}',
+  'search.seeAll': 'نمایش همه ({n})',
+  'search.moreSc': 'آهنگ‌های کامل بیشتر از SoundCloud',
+  'search.moreScDone': 'بیشتر از این پیدا نشد',
+  'search.moreScFail': 'SoundCloud در دسترس نیست؛ پیش‌نمایش‌ها کار می‌کنند.',
   'sa.banner': 'این فایل بدون سرور کار می‌کند: جستجو در iTunes، پخش پیش‌نمایش‌های ۳۰ ثانیه‌ای، لایک، پلی‌لیست، فایل‌های محلی، تم و زبان فعال است. ترند، حال و هوا، میکس، رادیو، ریمیکس‌های کامل، متن آهنگ، لینک‌ها، حساب کاربری و ویدیوی داخل برنامه به سرور نیاز دارند.',
   'sa.short': 'حالت بدون سرور — بخش‌هایی که به سرور نیاز دارند غیرفعال‌اند.',
   'sa.hide': 'فهمیدم',
@@ -935,6 +951,22 @@ const EN = {
   't.errAuthNet': 'Could not reach the server.',
 
   'sa.bannerTitle': 'Single-file build (no server)',
+  'sa.artistHint': 'Add a server address in Settings to load the full artist discography.',
+
+  // v1.0.2 — artist pages, remixes sheet, SoundCloud search
+  'nav.me': 'Profile',
+  'artist.kicker': 'Artist',
+  'artist.open': 'Tracks by {name}',
+  'artist.failed': 'Could not load this artist\u2019s tracks.',
+  'artist.empty': 'No tracks found for {name}.',
+  'artist.emptyHint': 'Check the spelling of the artist name or type the full name.',
+  'remix.title': 'Remixes',
+  'remix.menu': 'Remixes',
+  'remix.label': 'Remixes of {title}',
+  'search.seeAll': 'See all ({n})',
+  'search.moreSc': 'More full tracks from SoundCloud',
+  'search.moreScDone': 'No more results',
+  'search.moreScFail': 'SoundCloud is not reachable; previews still work.',
   'sa.banner': 'This file works without a server: iTunes search, 30-second previews, likes, playlists, local files, themes and language work. Trending, moods, your mix, radio, full remixes, lyrics, links, accounts and in-app video need the server.',
   'sa.short': 'No-server mode — parts that need the server are disabled.',
   'sa.hide': 'Got it',

@@ -147,9 +147,68 @@ async function itunesRemixes(q, signal) {
 }
 
 // ---------- Catalog ----------
-export function searchTracks(q, signal) {
-  if (serverlessMode()) return itunesSearch(q, 40, signal).then((tracks) => ({ query: q, tracks }));
-  return json(`/api/search?q=${encodeURIComponent(q)}`, { signal });
+export function searchTracks(q, signal, limit = 60) {
+  if (serverlessMode()) return itunesSearch(q, Math.min(100, limit), signal).then((tracks) => ({ query: q, tracks: filterMatches(tracks, q) }));
+  return json(`/api/search?q=${encodeURIComponent(q)}&limit=${Math.min(100, limit)}`, { signal });
+}
+
+// Serverless filter: keep only real matches (every query word in title/artist/album).
+function filterMatches(tracks, q) {
+  const tokens = cleanText(q).split(' ').filter(Boolean);
+  if (!tokens.length) return tracks;
+  return tracks.filter((t) => {
+    const hay = `${cleanText(t.title)} ${cleanText(t.artist)} ${cleanText(t.album || '')}`;
+    return tokens.every((tok) => hay.includes(tok));
+  });
+}
+
+// ---------- SoundCloud full-length tracks (needs the Cat Music server: SoundCloud API has no CORS) ----------
+export function scMatchTrack(track) {
+  if (serverlessMode()) return Promise.reject(serverNeededError());
+  const u = `/api/sc/match?title=${encodeURIComponent(track.title || '')}&artist=${encodeURIComponent(track.artist || '')}&duration=${encodeURIComponent(Math.round(Number(track.duration) || 0))}`;
+  return json(u);
+}
+export function scSearchTracks(q, limit = 24) {
+  if (serverlessMode()) return needsServer();
+  return json(`/api/sc/search?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(limit)}`);
+}
+
+// ---------- Artist discography ----------
+function sameArtist(a, b) {
+  const ta = cleanText(a);
+  const tb = cleanText(b);
+  if (!ta || !tb) return false;
+  if (ta === tb) return true;
+  return ta.startsWith(tb + ' ') || tb.startsWith(ta + ' ');
+}
+
+async function itunesArtist(name) {
+  const s = await fetch(`${ITUNES}/search?term=${encodeURIComponent(name)}&media=music&entity=musicArtist&limit=6&country=us`);
+  const found = await s.json();
+  const target = cleanText(name);
+  const artists = (found?.results || []).filter((a) => {
+    const an = cleanText(a.artistName);
+    return an === target || an.includes(target) || target.includes(an);
+  });
+  if (!artists.length) return { name, artwork: '', tracks: [] };
+  const a = artists[0];
+  const lr = await fetch(`${ITUNES}/lookup?id=${a.artistId}&entity=song&limit=200&country=us`);
+  const look = await lr.json();
+  const seen = new Set();
+  const tracks = [];
+  for (const raw of look?.results || []) {
+    const t = mapItunes(raw);
+    if (!t || !t.preview || seen.has(t.id)) continue;
+    if (!sameArtist(t.artist, name)) continue;
+    seen.add(t.id);
+    tracks.push(t);
+  }
+  return { name: a.artistName || name, artwork: tracks.find((t) => t.artwork)?.artwork || '', tracks };
+}
+
+export function getArtist(name) {
+  if (serverlessMode()) return itunesArtist(name);
+  return json(`/api/artist?name=${encodeURIComponent(name || '')}`);
 }
 export function searchRemixes(q, signal) {
   if (serverlessMode()) return itunesRemixes(q, signal).then((tracks) => ({ query: q, tracks }));

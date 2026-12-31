@@ -4021,7 +4021,9 @@ html[data-theme='light'] .set-tab.is-active {
   }
 }
 .view-anim {
-  animation: viewIn 0.28s var(--ease-out) both;
+  /* backwards (not both): after the animation the transform goes back to none, so fixed
+     children such as the mobile track menu use the viewport as their containing block. */
+  animation: viewIn 0.28s var(--ease-out) backwards;
 }
 @keyframes npIn {
   from {
@@ -4083,7 +4085,7 @@ html[data-theme='light'] .set-tab.is-active {
 }
 .modal,
 .queue-panel {
-  animation: sheetIn 0.26s var(--ease-out) both;
+  animation: sheetIn 0.26s var(--ease-out) backwards;
 }
 
 /* ---- cover art expands into the now-playing screen (View Transitions API) ---- */
@@ -4238,5 +4240,379 @@ html[data-theme='light'] .badge-preview {
   .np-album {
     overflow-wrap: break-word;
     word-break: normal;
+  }
+}
+
+/* ============================================================
+   v1.0.2 — always-visible mini player, settings on phone, artist page, remixes, motion
+   ============================================================ */
+
+/* Mini player never hides (the scroll-away behaviour is gone for good). */
+.app .miniplayer,
+.app.mini-down .miniplayer {
+  transform: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+.miniplayer {
+  position: relative;
+  z-index: 40;
+  border-top: 1px solid var(--line);
+}
+.mini-progress {
+  inset-inline: 0;
+  top: 0;
+  height: 3px;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.12);
+}
+.mini-progress span {
+  background: var(--accent);
+  transition: width 0.25s linear;
+  box-shadow: 0 0 8px var(--accent-soft);
+}
+.mini-art {
+  position: relative;
+  box-shadow: 0 0 0 2px rgba(29, 185, 84, 0.0);
+}
+.mini-btn {
+  transition: transform 0.15s var(--ease-out), color 0.15s ease;
+}
+.mini-btn:active {
+  transform: scale(0.9);
+}
+.mobilenav {
+  position: relative;
+  z-index: 40;
+  border-top: 1px solid var(--line);
+}
+.mnav-item {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 2px;
+  gap: 3px;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+.mnav-item span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mnav-item.is-active svg {
+  transform: translateY(-1px);
+  transition: transform 0.2s var(--ease-out);
+}
+.mnav-me .profile-avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+}
+
+/* Settings sheet on a phone: keep the mini player + tab bar visible below it. */
+@media (max-width: 820px) {
+  .modal-backdrop:has(.modal--settings) {
+    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .topbar .top-settings {
+    display: grid;
+  }
+}
+
+/* Gear + profile directly in the Home / Library header. */
+.page-hero {
+  position: relative;
+}
+.hero-tools {
+  position: absolute;
+  top: 12px;
+  inset-inline-end: 12px;
+  display: flex;
+  gap: 8px;
+  z-index: 3;
+}
+.hero-tool {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.34);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: transform 0.15s var(--ease-out), background 0.15s ease;
+}
+.hero-tool:hover {
+  background: rgba(0, 0, 0, 0.5);
+  transform: scale(1.05);
+}
+.hero-tool:active {
+  transform: scale(0.92);
+}
+.hero-me .profile-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+html[data-theme='light'] .hero-tool {
+  background: rgba(0, 0, 0, 0.45);
+}
+.home-hero .kicker,
+.home-hero h1,
+.lib-hero .kicker,
+.lib-hero h1 {
+  padding-inline-end: 96px;
+}
+
+/* Clickable artist names (open the artist page). */
+.row-artist-btn,
+.card-artist-btn,
+.np-artist-btn {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+.row-artist-btn:hover,
+.card-artist-btn:hover,
+.np-artist-btn:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.np-artist-btn {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.3;
+}
+.np-meta-text .np-artist-btn {
+  white-space: normal;
+}
+.card-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.card-artist-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.row-artist {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Artist page */
+.artist-hero {
+  padding-top: 26px;
+}
+.artist-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 20px;
+}
+.artist-avatar {
+  width: 124px;
+  height: 124px;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+}
+.artist-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.artist-info {
+  min-width: 0;
+}
+.artist-name {
+  font-size: clamp(28px, 6vw, 54px);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .artist-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .artist-avatar {
+    width: 92px;
+    height: 92px;
+  }
+  .artist-name {
+    font-size: 30px;
+  }
+}
+
+/* Playing row: clearer highlight + animated equalizer already animates (.eq). */
+.track-row.is-current {
+  background: linear-gradient(90deg, var(--accent-soft), transparent 70%);
+}
+html[dir='rtl'] .track-row.is-current {
+  background: linear-gradient(270deg, var(--accent-soft), transparent 70%);
+}
+.track-row {
+  transition: background 0.18s ease;
+}
+.track-row:active {
+  background: var(--bg-hover);
+}
+
+/* See-all / load-more row under search results */
+.see-all-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.see-all-btn {
+  gap: 6px;
+}
+.see-all-err {
+  color: #f87171;
+  font-size: 12px;
+}
+
+/* Remixes sheet */
+.remix-backdrop {
+  z-index: 130;
+}
+.remix-sheet {
+  width: min(560px, 100%);
+  max-height: min(78dvh, 680px);
+  overflow: hidden;
+  padding: 18px 20px 16px;
+  gap: 10px;
+}
+.remix-head {
+  align-items: flex-start;
+}
+.remix-head-text {
+  min-width: 0;
+}
+.remix-sub {
+  color: var(--text-sub);
+  font-size: 13px;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remix-body {
+  overflow-y: auto;
+  min-height: 120px;
+  -webkit-overflow-scrolling: touch;
+}
+.remix-count {
+  color: var(--text-sub);
+  font-size: 12px;
+  margin: 2px 0 6px;
+}
+.remix-list .track-row {
+  grid-template-columns: 26px minmax(0, 1fr) 40px;
+}
+.remix-list .row-album,
+.remix-list .row-source,
+.remix-list .row-duration {
+  display: none;
+}
+@media (max-width: 820px) {
+  .remix-backdrop {
+    padding: 0;
+    align-items: flex-end;
+    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+  }
+  .remix-sheet {
+    width: 100%;
+    max-width: none;
+    max-height: 74dvh;
+    border-radius: 16px 16px 0 0;
+    animation: sheetIn 0.26s var(--ease-out) both;
+  }
+}
+
+/* Progress ring around the mini cover while playing (smooth, no layout shift). */
+.miniplayer.is-playing .mini-art::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  border-top-color: var(--accent);
+  animation: miniSpin 1.6s linear infinite;
+  pointer-events: none;
+}
+@keyframes miniSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.miniplayer.is-playing .mini-play {
+  position: relative;
+}
+.miniplayer.is-playing .mini-play::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-soft);
+  animation: miniPulse 1.8s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes miniPulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .miniplayer.is-playing .mini-art::after,
+  .miniplayer.is-playing .mini-play::after {
+    animation: none !important;
+  }
+}
+
+/* RTL: flip the progress ring direction so it reads naturally. */
+html[dir='rtl'] .miniplayer.is-playing .mini-art::after {
+  animation-direction: reverse;
+}
+
+/* Mobile track menu: a bottom sheet that sits above the mini player and the tab bar. */
+@media (max-width: 820px) {
+  .row-menu {
+    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
+    max-height: 54dvh;
+    border-radius: 12px;
+  }
+  .remix-sheet .row-menu {
+    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
   }
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Play, Shuffle, Link2, Plus, RefreshCw, Radio, Sparkles, Heart, Clock, ListMusic } from 'lucide-react';
+import { Play, Shuffle, Link2, Plus, RefreshCw, Radio, Sparkles, Heart, Clock, ListMusic, Settings as SettingsIcon, User } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
 import { getMoods, getMix, getTrends, getNewReleases } from '../lib/api.js';
 import TrackCard, { PlaylistCard, MoodCard } from '../components/TrackCard.jsx';
@@ -18,7 +18,7 @@ const TREND_TABS = [
 
 export default function Home() {
   const p = usePlayer();
-  const { t, lang, serverless, history, likedList, playlists, openPlaylist, playList, navigate, openCollection, currentTrack, state, settings, setAccountOpen } = p;
+  const { t, lang, serverless, history, likedList, playlists, openPlaylist, playList, navigate, openCollection, currentTrack, state, settings, setAccountOpen, setSettingsOpen, user } = p;
   const [moods, setMoods] = useState([]);
   const [mix, setMix] = useState([]);
   const [trends, setTrends] = useState(null);
@@ -114,6 +114,14 @@ export default function Home() {
   return (
     <div className="page">
       <header className="page-hero home-hero" style={{ background: heroBg(heroSeed) }}>
+        <div className="hero-tools">
+          <button type="button" className="icon-btn hero-tool" onClick={() => setSettingsOpen(true)} title={t('nav.settings')} aria-label={t('nav.settings')}>
+            <SettingsIcon size={19} />
+          </button>
+          <button type="button" className="icon-btn hero-tool hero-me" onClick={() => setAccountOpen(true)} title={t('top.profile')} aria-label={t('top.profile')}>
+            {user ? <span className="profile-avatar">{(user.username || '?').slice(0, 1).toUpperCase()}</span> : <User size={18} />}
+          </button>
+        </div>
         {serverless ? (
           <>
             <span className="kicker">

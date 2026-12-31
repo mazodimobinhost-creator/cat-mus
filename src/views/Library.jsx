@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Play, Trash2, Heart, Clock, Star, Upload, Music, ListMusic, HardDrive, X } from 'lucide-react';
+import { Play, Trash2, Heart, Clock, Star, Upload, Music, ListMusic, HardDrive, X, Settings as SettingsIcon, User } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
 import TrackRow from '../components/TrackRow.jsx';
 import { PlaylistCard } from '../components/TrackCard.jsx';
@@ -8,7 +8,7 @@ import PlaylistModal from '../components/PlaylistModal.jsx';
 
 export default function Library() {
   const p = usePlayer();
-  const { t, likedList, playlists, localTracks, stats, followed, history, historyList, openPlaylist, openCollection, addLocalFiles, removeLocalTrack, clearHistory, toggleFollow, navigate } = p;
+  const { t, likedList, playlists, localTracks, stats, followed, history, historyList, openPlaylist, openCollection, addLocalFiles, removeLocalTrack, clearHistory, toggleFollow, navigate, setSettingsOpen, setAccountOpen, user } = p;
   const [plOpen, setPlOpen] = useState(false);
   const fileRef = useRef(null);
   const [statsTab, setStatsTab] = useState('artists');
@@ -32,6 +32,14 @@ export default function Library() {
   return (
     <div className="page">
       <header className="page-hero lib-hero" style={{ background: heroBg('library-cat') }}>
+        <div className="hero-tools">
+          <button type="button" className="icon-btn hero-tool" onClick={() => setSettingsOpen(true)} title={t('nav.settings')} aria-label={t('nav.settings')}>
+            <SettingsIcon size={19} />
+          </button>
+          <button type="button" className="icon-btn hero-tool hero-me" onClick={() => setAccountOpen(true)} title={t('top.profile')} aria-label={t('top.profile')}>
+            {user ? <span className="profile-avatar">{(user.username || '?').slice(0, 1).toUpperCase()}</span> : <User size={18} />}
+          </button>
+        </div>
         <span className="kicker">
           <ListMusic size={14} /> {t('nav.library')}
         </span>

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Heart, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Video, Volume2, VolumeX, ListMusic, Headphones, X, Radio, Star, Cloud, Mic2, ChevronDown } from 'lucide-react';
+import { Heart, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Video, Volume2, VolumeX, ListMusic, Headphones, X, Radio, Star, Cloud, Mic2, ChevronDown, Sparkles } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
 import { formatTime, cls, num, heroBg } from '../lib/utils.js';
 import Range from './Range.jsx';
@@ -11,7 +11,7 @@ import CatPlaceholder from './CatPlaceholder.jsx';
 
 export default function NowPlaying() {
   const p = usePlayer();
-  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, toggleFollow, isFollowed, t, serverless, previewOnly } = p;
+  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, toggleFollow, isFollowed, t, serverless, previewOnly, openArtist, setRemixTrack } = p;
   const { isPlaying, currentTime, duration, volume, muted, shuffle, repeat, mode, label, radio } = state;
   const [queueTab, setQueueTab] = useState(false);
   const [lyricsTab, setLyricsTab] = useState(false);
@@ -118,9 +118,18 @@ export default function NowPlaying() {
               <h2 className="np-title" title={track.title} dir="auto">
                 {track.title}
               </h2>
-              <p className="np-artist" title={track.artist} dir="auto">
+              <button
+                type="button"
+                className="np-artist np-artist-btn"
+                title={t('artist.open', { name: track.artist })}
+                dir="auto"
+                onClick={() => {
+                  setNowPlayingOpen(false);
+                  openArtist(track.artist);
+                }}
+              >
                 {track.artist}
-              </p>
+              </button>
               {track.album && (
                 <p className="np-album" title={track.album} dir="auto">
                   {track.album}
@@ -210,6 +219,10 @@ export default function NowPlaying() {
                   <span>{radio ? t('pb.radioOn') : t('pb.radio')}</span>
                 </button>
               )}
+              <button type="button" className="btn btn-ghost np-remix-btn" onClick={() => setRemixTrack(track)} title={t('remix.title')}>
+                <Sparkles size={16} />
+                <span>{t('remix.menu')}</span>
+              </button>
               <button type="button" className={cls('btn btn-ghost np-queue-btn', queueTab && 'is-on')} onClick={() => setQueueTab((v) => !v)}>
                 <ListMusic size={17} />
                 <span>

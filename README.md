@@ -5,14 +5,25 @@ A no-login music player with a Spotify-style look: search, 30-second previews, t
 ## Live
 
 - Play now (phone or computer, no install, no server): <https://mazodimobinhost-creator.github.io/cat-mus/>
-- Android app (APK): <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.1.apk>
+- Android app (APK): <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.2.apk>
 - Source code and the single-file build: <https://github.com/mazodimobinhost-creator/cat-mus>
 
 The live site is the single-file `cat-music.html` (published as `docs/index.html` on GitHub Pages). It runs without a server: search, 30-second previews, playlists, likes, history, local files, themes and both languages. Trending, moods, the made-for-you mix, radio, full remixes, lyrics, link playback, in-app video and accounts need the Node server; the app says so in its banner.
 
 ## Android app (APK)
 
-- Download: <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.1.apk>
+**What is new in 1.0.2**
+
+- Search results are filtered to real matches (matching artist or title). "See all" shows the full list and "More full tracks from SoundCloud" adds SoundCloud results.
+- Artist pages: tap any artist name (search results, cards, Now Playing) to open that artist's own track list, most popular first (`/api/artist`).
+- Mini player stays fixed above the tab bar on every screen and never scrolls away.
+- Shuffle toggle in Now Playing and the player bar; a "Remixes" sheet opens from the current track and from every track menu and plays versions in place.
+- Gear button in the Home and Library headers, the top bar and the mobile tab bar (Settings) plus a Profile tab; Settings keeps its four tabs and every toggle works.
+- Smoother motion: cover art expands into Now Playing, animated equalizer on the playing row, like pop, page transitions, skeletons. Mobile track menu is a bottom sheet above the mini player.
+- Full-length SoundCloud tracks: the server matches each catalog track to a public SoundCloud upload by title + artist + duration (`/api/sc/match`, `/api/sc/search`) and plays it in the app through the official SoundCloud widget (SoundCloud's own player; nothing is downloaded to disk). If there is no match, or no server, the 30-second preview plays with its badge. SoundCloud's API sends no CORS header, so this lookup needs the Cat Music server; in the single-file APK it works after a server address is set in Settings.
+- Same release signature: 1.0.2 installs over 1.0.1.
+
+- Download: <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.2.apk>
 - Release page: <https://github.com/mazodimobinhost-creator/cat-mus/releases>
 - Install: open the download link in the phone browser, download the file, open it, and allow "install unknown apps" for the browser when Android asks. Then open **Cat Music** from the app list.
 
@@ -23,7 +34,7 @@ The Android app is a small native shell in `android/` (plain Android `WebView`, 
 - Audio keeps playing with the screen off or the app in the background: audio runs in the WebView, and while a song plays a foreground service (`PlaybackService`) holds a partial wake lock and shows a simple ongoing notification with the song title and artist (tap it to return to the app).
 - The "add local file" button works: `onShowFileChooser` opens the Android document picker for audio files (multiple selection).
 - Hardware back closes the top sheet or dialog first, then steps back in the app's own history, and only exits from the start screen (press back twice). No address bar, no browser chrome; the status and navigation bars use the app's `#121212` background. External links open in the system browser.
-- Debug-signed release APK (installs with "install unknown apps"), `minSdk 24` (Android 7.0), `targetSdk 35` (Android 15).
+- Release APK signed with one fixed release keystore (`android/keystore/catmusic-release.jks`, alias `catmusic`) so every new version installs over the old one as an update. `minSdk 24` (Android 7.0), `targetSdk 35` (Android 15). The keystore is kept in the repo on purpose (public, with its password in `android/app/build.gradle`) so GitHub Actions can sign every release the same way; do not use it for Play Store publishing.
 - Built by GitHub Actions: `.github/workflows/android.yml` runs on `workflow_dispatch` and on `v*` tags, rebuilds `cat-music.html`, copies it and the icon into `android/`, builds with Gradle 8.9 + Android Gradle Plugin 8.7.3, uploads the APK as a build artifact and attaches `cat-music-<tag>.apk` to the GitHub Release for the tag. Details: `android/README.md`.
 
 ## Run
@@ -145,5 +156,5 @@ docs/index.html       copy of cat-music.html served by GitHub Pages
 - Accounts use a cookie session; the single-file build served from a phone has no accounts (no server), and the app says so.
 - No email/password reset for accounts: keep the password safe.
 - The service worker (PWA install, offline shell) exists only in the hosted build, not in `cat-music.html`.
-- The Android APK is built in GitHub Actions. The APK was checked to exist and be signed; the app itself was not run on a physical phone in this environment, so background playback with the screen off, the notification, the system file picker and the hardware back button still need a check on a real device. The notification has no play/pause buttons (tap it to open the app). The APK is signed with the Android debug key, which is fine for sideloading but not for the Play Store. Accounts and the server-only features (trending, moods, mixes, lyrics, links, in-app video) are not available in the app unless a server address is set in Settings.
+- The Android APK is built in GitHub Actions. The APK was checked to exist and be signed; the app itself was not run on a physical phone in this environment, so background playback with the screen off, the notification, the system file picker and the hardware back button still need a check on a real device. The notification has no play/pause buttons (tap it to open the app). The APK is signed with the project's fixed release keystore (`android/keystore/catmusic-release.jks`), fine for sideloading and for in-place updates; for a Play Store upload create your own private key. Accounts and the server-only features (trending, moods, mixes, lyrics, links, in-app video) are not available in the app unless a server address is set in Settings.
 - `file://` pages and static hosting differ in one detail: browsers block cookies for `file://`, so accounts and the audio proxy are the only parts that really need a server origin. Everything listed under "works from a plain file" was verified over a static server without `/api` (the same conditions as a plain file).
