@@ -2,6 +2,11 @@ name: Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Optional server URL to bake into the APK (https://your-app.vercel.app). Leave empty for the fully offline app with device-local accounts.'
+        required: false
+        default: ''
   push:
     tags:
       - 'v*'
@@ -52,7 +57,7 @@ jobs:
           keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
 
       - name: Build the release APK
-        run: gradle -p android assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
+        run: gradle -p android assembleRelease --no-daemon --console=plain -PCAT_SERVER_URL="${{ github.event.inputs.server_url }}" 2>&1 | tee build.log
 
       - name: Rename the APK
         run: |
@@ -72,7 +77,16 @@ jobs:
         with:
           name: Cat Music ${{ github.ref_name }} (Android APK)
           body: |
-            Android app for Cat Music: a thin WebView shell that opens the bundled single-file player.
+            Cat Music 1.0.1 for Android: a thin WebView shell that opens the bundled single-file player, fully usable offline.
+
+            What is new in 1.0.1:
+            - Sound fixed: playback goes straight through the plain HTMLAudioElement. The Web Audio graph (EQ) is only created when the EQ is set to something other than "flat", and it resumes on the first tap.
+            - 30-second previews are clearly marked "30s preview" in the mini player and the now-playing screen.
+            - Premium dark Spotify-style look, animated now-playing (cover art expands, swipe down to close), collapsing mini player, like animation, skeleton loaders, haptics.
+            - Phone settings sheet: playback/EQ, look & language, storage (offline cache, local files, cache clear, Wi-Fi-only downloads), about + server address.
+            - Accounts work: create account / sign in / sign out / stays signed in after restart. Stored on the device (PBKDF2-hashed password); optional server address in Settings for online features.
+            - Local files, themes, lyrics, in-app music video, radio, mixes, moods, trends, new releases, remixes.
+
             App name "Cat Music", cat launcher icon, background playback with a simple notification, local file picker, back button support. minSdk 24 (Android 7.0+), targetSdk 35. Signed with the Android debug key.
 
             How to install:
