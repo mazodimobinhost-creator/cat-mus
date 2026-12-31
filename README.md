@@ -2,6 +2,13 @@
 
 A no-login music player with a Spotify-style look: search, 30-second previews, trending, moods, remixes, radio, synced lyrics, YouTube music videos, SoundCloud and Spotify links, playlists, local files, offline cache, optional accounts, PWA install — all in Persian (RTL) and English (LTR).
 
+## Live
+
+- Play now (phone or computer, no install, no server): <https://mazodimobinhost-creator.github.io/cat-mus/>
+- Source code and the single-file build: <https://github.com/mazodimobinhost-creator/cat-mus>
+
+The live site is the single-file `cat-music.html` (published as `docs/index.html` on GitHub Pages). It runs without a server: search, 30-second previews, playlists, likes, history, local files, themes and both languages. Trending, moods, the made-for-you mix, radio, full remixes, lyrics, link playback, in-app video and accounts need the Node server; the app says so in its banner.
+
 ## Run
 
 ```bash
