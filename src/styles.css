@@ -3747,3 +3747,496 @@ eq-bars {
 }
 
 
+
+
+/* =====================================================================
+   v1.0.1 — premium polish + motion (overrides only; base skin above stays)
+   ===================================================================== */
+
+:root {
+  --radius: 10px;
+  --radius-sm: 6px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ---- typography & hero: Spotify-like calm, not a toy ---- */
+.page-hero h1 {
+  font-weight: 800;
+  font-size: clamp(26px, 3.2vw, 38px);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+html[dir='rtl'] .page-hero h1 {
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+.hero-sub {
+  color: var(--text-sub);
+  font-size: 14.5px;
+  line-height: 1.85;
+  max-width: 62ch;
+}
+.kicker {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.sec-head h2,
+h2 {
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+html[dir='rtl'] .sec-head h2,
+html[dir='rtl'] h2 {
+  letter-spacing: 0;
+}
+.sec-more {
+  font-weight: 700;
+}
+
+/* ---- controls: sharper, less pill/cartoon ---- */
+.chip {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  padding: 7px 14px;
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+.chip:hover {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.06);
+}
+.chip.is-active {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+html[data-theme='light'] .chip.is-active {
+  background: #121212;
+  color: #ffffff;
+  border-color: #121212;
+}
+.chip:active,
+.btn:active,
+.icon-btn:active,
+.play-btn:active,
+.seg-btn:active,
+.set-tab:active {
+  transform: scale(0.97);
+}
+.seg {
+  border-radius: 8px;
+}
+.seg-btn {
+  border-radius: 6px;
+  font-weight: 600;
+}
+.theme-card {
+  border-radius: 10px;
+}
+.accent-dot {
+  border-radius: 50%;
+}
+.btn {
+  border-radius: 999px;
+  font-weight: 700;
+}
+.btn-mini {
+  border-radius: 999px;
+}
+.play-btn {
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  transition: transform 0.14s var(--ease-out), background 0.15s ease;
+}
+.play-btn:hover {
+  transform: scale(1.05);
+}
+:focus-visible {
+  outline: 2px solid var(--accent2);
+  outline-offset: 2px;
+}
+
+/* ---- flat, Spotify-like bars (no cheesy gradients) ---- */
+.playerbar {
+  background: var(--player);
+  border-top: 1px solid var(--line);
+}
+.miniplayer {
+  background: var(--bg-elev2);
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- 30-second preview badge ---- */
+.badge-preview {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  color: var(--text-sub);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.badge-preview--np {
+  margin-top: 8px;
+  color: rgba(255, 255, 255, 0.82);
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+}
+.badge-preview--np {
+  align-self: flex-start;
+}
+.mini-prev {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+/* ---- settings: tabs + phone full-screen sheet ---- */
+.set-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-elev2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.set-tabs::-webkit-scrollbar {
+  display: none;
+}
+.set-tab {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-sub);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.set-tab:hover {
+  color: var(--text);
+}
+.set-tab.is-active {
+  background: var(--text);
+  color: var(--bg);
+}
+html[data-theme='light'] .set-tab.is-active {
+  background: #121212;
+  color: #fff;
+}
+.set-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.set-links a {
+  text-decoration: none;
+}
+.ico-inline {
+  vertical-align: -2px;
+  margin-inline-end: 4px;
+}
+
+@media (max-width: 820px) {
+  .modal-backdrop:has(.modal--settings) {
+    padding: 0;
+    align-items: stretch;
+  }
+  .modal--settings {
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: 100%;
+    max-block-size: none;
+    margin: 0;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    animation: sheetIn 0.28s var(--ease-out) both;
+  }
+  .modal--settings .modal-head {
+    padding: 14px 16px 4px;
+  }
+  .modal--settings .set-tabs {
+    margin: 10px 16px 0;
+    flex: none;
+  }
+  .modal--settings .settings-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 8px 16px 32px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .set-tab {
+    padding: 9px 10px;
+    font-size: 12.5px;
+  }
+  .set-row {
+    gap: 10px;
+  }
+}
+@keyframes sheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---- motion: route transitions, player sheet, like pop, mini player ---- */
+@keyframes viewIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.view-anim {
+  animation: viewIn 0.28s var(--ease-out) both;
+}
+@keyframes npIn {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.np {
+  animation: npIn 0.34s var(--ease-out) both;
+  touch-action: pan-y;
+}
+.np.is-dragging {
+  animation: none;
+  transition: none;
+}
+.np:not(.is-dragging) {
+  transition: transform 0.25s var(--ease-out);
+}
+@keyframes likePop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.38);
+  }
+  60% {
+    transform: scale(0.92);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.is-liked > svg,
+.is-liked > span > svg,
+.is-liked svg {
+  animation: likePop 0.34s var(--ease-out);
+}
+@keyframes heartIn {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.app .miniplayer {
+  transition: transform 0.3s var(--ease-out), opacity 0.22s ease;
+}
+.app.mini-down .miniplayer {
+  transform: translateY(150%);
+  opacity: 0;
+  pointer-events: none;
+}
+.modal,
+.queue-panel {
+  animation: sheetIn 0.26s var(--ease-out) both;
+}
+
+/* ---- cover art expands into the now-playing screen (View Transitions API) ---- */
+.np .np-artwrap {
+  view-transition-name: np-art;
+}
+::view-transition-group(np-art) {
+  animation-duration: 0.34s;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+::view-transition-old(np-art),
+::view-transition-new(np-art) {
+  animation-duration: 0.34s;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.22s;
+}
+
+/* ---- skeleton loaders (no white flashes while searching) ---- */
+.sk {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--bg-elev2);
+  border-radius: 6px;
+}
+.sk::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.07), transparent);
+  animation: skSweep 1.25s ease-in-out infinite;
+}
+html[dir='rtl'] .sk::after {
+  animation-direction: reverse;
+}
+@keyframes skSweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+.sk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+.sk-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+}
+.sk-art {
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 6px;
+  flex: none;
+}
+.sk-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sk-line {
+  block-size: 12px;
+  border-radius: 4px;
+}
+.sk-line--sm {
+  block-size: 10px;
+  opacity: 0.7;
+}
+.sk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.sk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+}
+.sk-cover {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: 8px;
+}
+
+/* ---- light theme readability ---- */
+html[data-theme='light'] .miniplayer {
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.1);
+}
+html[data-theme='light'] .badge-preview {
+  color: var(--text-sub);
+  border-color: var(--line-strong);
+}
+
+/* ---- respect reduced motion ---- */
+@media (prefers-reduced-motion: reduce) {
+  .view-anim,
+  .np,
+  .modal,
+  .queue-panel,
+  .sk::after,
+  .is-liked svg {
+    animation: none !important;
+  }
+  .app .miniplayer,
+  .np,
+  .play-btn {
+    transition: none !important;
+  }
+}
+
+/* v1.0.1 — phone now-playing: stack title above the action buttons so long artist names never squeeze the title */
+@media (max-width: 640px) {
+  .np-meta {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .np-meta-text {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .np-meta-actions {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .np-meta-actions .btn {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .np-title {
+    font-size: 24px;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+  .np-artist,
+  .np-album {
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+}

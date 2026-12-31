@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
+import { hasDb, loadUsersStore, saveUsersStore } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -24,16 +25,58 @@ function load() {
   }
   return store;
 }
+let pendingWrite = null;
 function save() {
   const s = load();
   const now = Date.now();
   for (const [t, sess] of Object.entries(s.sessions)) {
     if (!sess || sess.exp < now) delete s.sessions[t];
   }
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ users: Object.values(s.users), sessions: s.sessions }, null, 2));
-  fs.renameSync(tmp, FILE);
+  if (hasDb()) {
+    // Serverless host with a database: the whole store is one JSONB row in Postgres.
+    const snapshot = { users: Object.values(s.users), sessions: s.sessions };
+    pendingWrite = saveUsersStore(snapshot).catch((e) => console.warn('[db] users save failed:', e?.message || e));
+    return;
+  }
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ users: Object.values(s.users), sessions: s.sessions }, null, 2));
+    fs.renameSync(tmp, FILE);
+  } catch (e) {
+    // Read-only filesystem (for example Vercel without DATABASE_URL): keep the accounts in memory only.
+    console.warn('[auth] file save failed, accounts are not persisted:', e?.message || e);
+  }
+}
+
+let readyPromise = null;
+/** Load the users store from Postgres once (no-op without DATABASE_URL). Call before auth handlers. */
+export function readyAuth() {
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      if (!hasDb()) return;
+      try {
+        const row = await loadUsersStore();
+        if (row && typeof row === 'object') {
+          const s = load();
+          s.users = {};
+          for (const u of row.users || []) if (u && u.id) s.users[u.id] = u;
+          s.sessions = row.sessions && typeof row.sessions === 'object' ? row.sessions : {};
+        }
+      } catch (e) {
+        console.warn('[db] users load failed:', e?.message || e);
+      }
+    })();
+  }
+  return readyPromise;
+}
+/** Wait for the last pending database write. Call before sending the auth response. */
+export async function flushAuth() {
+  if (pendingWrite) {
+    const p = pendingWrite;
+    pendingWrite = null;
+    await p;
+  }
 }
 
 // ---------- data helpers ----------

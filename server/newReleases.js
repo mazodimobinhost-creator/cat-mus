@@ -25,10 +25,14 @@ function readDisk() {
 }
 
 function writeDisk(data) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, FILE);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+    fs.renameSync(tmp, FILE);
+  } catch (e) {
+    // read-only filesystem (serverless): keep the data in memory only
+  }
 }
 
 function isFresh(data) {

@@ -158,7 +158,12 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
-            webView.loadUrl(START_URL);
+            String url = START_URL;
+            // Server URL baked in at build time (-PCAT_SERVER_URL=...) -> single build ?api= override.
+            if (BuildConfig.CAT_SERVER_URL != null && !BuildConfig.CAT_SERVER_URL.isEmpty()) {
+                url += "?api=" + Uri.encode(BuildConfig.CAT_SERVER_URL);
+            }
+            webView.loadUrl(url);
         }
         handler.postDelayed(poller, POLL_MS);
     }

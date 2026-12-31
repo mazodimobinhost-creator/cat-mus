@@ -1,7 +1,7 @@
 import React from 'react';
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListMusic, Volume2, VolumeX, Video, Radio, Cloud, Headphones, Youtube, Speaker } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
-import { formatTime, num, cls } from '../lib/utils.js';
+import { formatTime, num, cls, expandNowPlaying } from '../lib/utils.js';
 import Range from './Range.jsx';
 import CatPlaceholder from './CatPlaceholder.jsx';
 
@@ -85,7 +85,7 @@ function RadioButton() {
 
 export default function PlayerBar() {
   const p = usePlayer();
-  const { state, currentTrack: track, setVolume, toggleMute, seek, next, prev, toggleLike, isLiked, setNowPlayingOpen, queueOpen, setQueueOpen, queue, pos, t } = p;
+  const { state, currentTrack: track, setVolume, toggleMute, seek, next, prev, toggleLike, isLiked, setNowPlayingOpen, queueOpen, setQueueOpen, queue, pos, t, previewOnly } = p;
   const { isPlaying, currentTime, duration, volume, muted, mode } = state;
   if (!track) return null;
 
@@ -101,7 +101,7 @@ export default function PlayerBar() {
       {/* ---------- Desktop / tablet full player bar ---------- */}
       <footer className="playerbar" aria-label={t('pb.player')}>
         <div className="pb-left">
-          <button type="button" className="pb-art" onClick={() => setNowPlayingOpen(true)} title={t('pb.showNp')} aria-label={t('pb.openNp')}>
+          <button type="button" className="pb-art" onClick={(e) => expandNowPlaying(e.currentTarget.querySelector('img'), () => setNowPlayingOpen(true))} title={t('pb.showNp')} aria-label={t('pb.openNp')}>
             {track.artwork ? <img src={track.artwork} alt="" /> : <CatPlaceholder size={56} />}
             {mode === 'video' && (
               <span className="pb-art-video">
@@ -131,6 +131,11 @@ export default function PlayerBar() {
                 </span>
               )}
             </div>
+            {previewOnly && (
+              <span className="badge-preview" title={t('pb.preview30Hint')}>
+                {t('pb.preview30')}
+              </span>
+            )}
           </div>
           <button type="button" className={cls('icon-btn pb-like', liked && 'is-liked')} onClick={() => toggleLike(track)} title={liked ? t('row.unlike') : t('row.like')} aria-label={liked ? t('row.unlike') : t('row.like')}>
             <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
@@ -180,12 +185,13 @@ export default function PlayerBar() {
         <div className="mini-progress" aria-hidden="true">
           <span style={{ width: `${pct}%` }} />
         </div>
-        <button type="button" className="mini-info" onClick={() => setNowPlayingOpen(true)} aria-label={t('pb.openNp')}>
+        <button type="button" className="mini-info" onClick={(e) => expandNowPlaying(e.currentTarget.querySelector('.mini-art img'), () => setNowPlayingOpen(true))} aria-label={t('pb.openNp')}>
           <span className="mini-art">{track.artwork ? <img src={track.artwork} alt="" /> : <CatPlaceholder size={40} />}</span>
           <span className="mini-text">
             <span className="mini-title">{track.title}</span>
             <span className="mini-artist">
               {mode === 'video' && <Video size={11} />} {isSc && <Cloud size={11} />} {track.artist}
+              {previewOnly && <span className="mini-prev">{t('pb.preview30')}</span>}
             </span>
           </span>
         </button>

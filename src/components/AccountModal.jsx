@@ -5,7 +5,7 @@ import { formatDateTime, num, cls } from '../lib/utils.js';
 
 export default function AccountModal() {
   const p = usePlayer();
-  const { accountOpen, setAccountOpen, user, authBusy, authSubmit, logout, syncState, syncNow, likedList, playlists, history, t, serverless } = p;
+  const { accountOpen, setAccountOpen, user, authBusy, authSubmit, logout, syncState, syncNow, likedList, playlists, history, t, localAccounts } = p;
   const [mode, setMode] = useState('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -32,13 +32,15 @@ export default function AccountModal() {
   };
 
   const syncLabel =
-    syncState.status === 'syncing'
-      ? t('acc.syncing')
-      : syncState.status === 'error'
-        ? t('acc.syncError')
-        : syncState.at
-          ? t('acc.syncSynced', { at: formatDateTime(new Date(syncState.at).toISOString()) })
-          : t('acc.syncIdle');
+    syncState.status === 'error'
+      ? t('acc.syncError')
+      : localAccounts
+        ? t('acc.localSync')
+        : syncState.status === 'syncing'
+          ? t('acc.syncing')
+          : syncState.at
+            ? t('acc.syncSynced', { at: formatDateTime(new Date(syncState.at).toISOString()) })
+            : t('acc.syncIdle');
 
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setAccountOpen(false)}>
@@ -52,20 +54,9 @@ export default function AccountModal() {
           </button>
         </div>
 
-        {serverless && !user ? (
-          <div className="server-only">
-            <Server size={22} className="ico-accent" />
-            <h4>{t('sa.needsServerTitle')}</h4>
-            <p className="modal-sub">{t('sa.needsServerBody')}</p>
-            <div className="modal-actions">
-              <button type="button" className="btn btn-primary" onClick={() => setAccountOpen(false)}>
-                {t('acc.later')}
-              </button>
-            </div>
-          </div>
-        ) : !user ? (
+        {!user ? (
           <>
-            <p className="modal-sub">{t('acc.sub')}</p>
+            <p className="modal-sub">{localAccounts ? t('acc.localBody') : t('acc.sub')}</p>
             <div className="seg seg--full">
               <button type="button" className={cls('seg-btn', mode === 'login' && 'is-active')} onClick={() => { setMode('login'); setError(''); }}>
                 <LogIn size={14} /> {t('acc.login')}
@@ -105,8 +96,8 @@ export default function AccountModal() {
               </div>
             </form>
             <div className="auth-note">
-              <Cloud size={15} />
-              <span>{t('acc.note')}</span>
+              {localAccounts ? <Server size={15} /> : <Cloud size={15} />}
+              <span>{localAccounts ? t('acc.localNote') : t('acc.note')}</span>
             </div>
           </>
         ) : (

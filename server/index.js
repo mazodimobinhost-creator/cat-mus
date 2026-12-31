@@ -24,6 +24,8 @@ import {
   tokenFromReq,
   setSessionCookie,
   clearSessionCookie,
+  readyAuth,
+  flushAuth,
 } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +36,17 @@ const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '4mb' }));
+
+// CORS for the single-file build / Android APK when they call this server from another origin.
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+  }
+  next();
+});
 
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -257,51 +270,62 @@ function authUser(req) {
 }
 
 app.post('/api/auth/register', ah(async (req, res) => {
+  await readyAuth();
   const { username, password, data } = req.body || {};
   const out = registerUser(username, password, data);
   if (out.error) return res.status(400).json({ error: out.error, code: out.code || null });
+  await flushAuth();
   setSessionCookie(res, out.token);
   res.json({ user: out.user, data: out.data });
 }));
 
 app.post('/api/auth/login', ah(async (req, res) => {
+  await readyAuth();
   const { username, password, data } = req.body || {};
   const out = loginUser(username, password, data);
   if (out.error) return res.status(401).json({ error: out.error, code: out.code || null });
+  await flushAuth();
   setSessionCookie(res, out.token);
   res.json({ user: out.user, data: out.data });
 }));
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', ah(async (req, res) => {
+  await readyAuth();
   logoutToken(tokenFromReq(req));
+  await flushAuth();
   clearSessionCookie(res);
   res.json({ ok: true });
-});
+}));
 
-app.get('/api/auth/me', (req, res) => {
+app.get('/api/auth/me', ah(async (req, res) => {
+  await readyAuth();
   const user = authUser(req);
   // Not signed in is a normal state for a no-login app: answer 200 with user:null (no console 401 noise).
   if (!user) return res.json({ user: null });
   res.json({ user: publicUser(user), data: user.data });
-});
+}));
 
 // On app start with a session: merge this device's local data into the account and return the union.
-app.post('/api/auth/merge', (req, res) => {
+app.post('/api/auth/merge', ah(async (req, res) => {
+  await readyAuth();
   const user = authUser(req);
   if (!user) return res.status(401).json({ error: 'not_signed_in' });
   const out = mergeForUser(user, req.body?.data);
   if (out.error) return res.status(400).json({ error: out.error });
+  await flushAuth();
   res.json({ user: out.user, data: out.data });
-});
+}));
 
 // Save the whole library/settings while signed in (replace with the current merged state).
-app.put('/api/auth/sync', (req, res) => {
+app.put('/api/auth/sync', ah(async (req, res) => {
+  await readyAuth();
   const user = authUser(req);
   if (!user) return res.status(401).json({ error: 'not_signed_in' });
   const out = syncUser(user, req.body?.data);
   if (out.error) return res.status(400).json({ error: out.error });
+  await flushAuth();
   res.json(out);
-});
+}));
 
 // ---------- Static client ----------
 if (fs.existsSync(path.join(DIST, 'index.html'))) {
@@ -332,11 +356,17 @@ app.use((err, req, res, next) => {
   res.status(500).type('text/plain').send('Server error');
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Cat Music is running on http://localhost:${PORT}`);
-  startScheduler();
-  // Warm the extra catalogs in the background.
-  getTrends().catch((e) => console.warn('[trends] warm failed:', e.message));
-  warmMoods();
-  void buildTrends;
-});
+// Export the Express app for serverless hosts (Vercel: api/index.js re-exports it).
+export default app;
+
+// Local / self-hosted server. On Vercel the platform runs the app as a function instead of listening.
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Cat Music is running on http://localhost:${PORT}`);
+    startScheduler();
+    // Warm the extra catalogs in the background.
+    getTrends().catch((e) => console.warn('[trends] warm failed:', e.message));
+    warmMoods();
+    void buildTrends;
+  });
+}

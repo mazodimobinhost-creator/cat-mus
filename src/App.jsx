@@ -45,6 +45,7 @@ export default function App() {
   const [plModal, setPlModal] = useState(false);
   const [canBack, setCanBack] = useState(false);
   const [canFwd, setCanFwd] = useState(false);
+  const [miniDown, setMiniDown] = useState(false);
   const mainRef = useRef(null);
 
   // ---- view history for the back / forward buttons ----
@@ -76,7 +77,33 @@ export default function App() {
   // Scroll to top on view change
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
+    setMiniDown(false);
   }, [curKey]);
+
+  // Mobile: the mini player slides away while scrolling down a list and returns on scroll up.
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return undefined;
+    let last = el.scrollTop;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const y = el.scrollTop;
+        const dy = y - last;
+        if (y < 80) setMiniDown(false);
+        else if (dy > 6) setMiniDown(true);
+        else if (dy < -6) setMiniDown(false);
+        last = y;
+      });
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
 
   // Document title follows the language
   useEffect(() => {
@@ -126,7 +153,7 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className={cls('app', miniDown && 'mini-down')}>
       {/* ---------- Sidebar (desktop) ---------- */}
       <aside className="sidebar">
         <button type="button" className="brand" onClick={() => navigate('home')} aria-label={t('app.name')}>
@@ -207,7 +234,9 @@ export default function App() {
       {/* ---------- Main content ---------- */}
       <main className="main" ref={mainRef} id="main">
         {serverless && isSingleBuild() && !saClosed && <StandaloneBanner onClose={() => setSaClosed(true)} />}
-        {renderView()}
+        <div className="view-anim" key={curKey}>
+          {renderView()}
+        </div>
       </main>
 
       {/* ---------- Player ---------- */}

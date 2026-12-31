@@ -85,10 +85,14 @@ export async function buildMoods() {
   running = (async () => {
     const moods = await Promise.all(MOODS.map((m) => buildMood(m)));
     const data = { updatedAt: new Date().toISOString(), moods };
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = `${FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data));
-    fs.renameSync(tmp, FILE);
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmp = `${FILE}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data));
+      fs.renameSync(tmp, FILE);
+    } catch {
+      /* read-only filesystem (serverless): keep moods in memory only */
+    }
     cache = data;
     console.log('[moods] updated:', moods.map((m) => `${m.key}:${m.tracks.length}`).join(', '));
     return data;

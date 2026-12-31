@@ -36,6 +36,10 @@ export function setApiBase(value) {
 export function serverlessMode() {
   return SINGLE_BUILD && !getApiBase();
 }
+/** Accounts are device-local in the single-file build / Android APK (no cookies across origins). */
+export function deviceAccountsMode() {
+  return SINGLE_BUILD;
+}
 function apiUrl(path) {
   const base = SINGLE_BUILD ? getApiBase() : '';
   return base ? base + path : path;
@@ -48,7 +52,15 @@ export function serverNeededError() {
 }
 
 async function json(url, opts) {
-  const res = await fetch(apiUrl(url), opts);
+  let res;
+  try {
+    res = await fetch(apiUrl(url), opts);
+  } catch (e) {
+    const err = new Error('network');
+    err.code = 'network';
+    err.network = true;
+    throw err;
+  }
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     let code = null;
@@ -179,9 +191,55 @@ export function resolveLink(url) {
   return post('/api/resolve-link', { url });
 }
 export function getVideo(track) {
-  if (serverlessMode()) return needsServer();
+  if (serverlessMode()) return serverlessVideoSearch(track);
   const u = `/api/video?artist=${encodeURIComponent(track.artist || '')}&title=${encodeURIComponent(track.title || '')}`;
   return json(u);
+}
+
+// No-server build: search YouTube through public front-end mirrors (they allow browser CORS), so the
+// music video still plays inside the app. If every mirror fails the caller falls back to opening YouTube.
+const VIDEO_MIRRORS = [
+  { kind: 'piped', base: 'https://pipedapi.ducks.party' },
+  { kind: 'piped', base: 'https://pipedapi.kavin.rocks' },
+  { kind: 'piped', base: 'https://pipedapi.adminforge.de' },
+  { kind: 'invidious', base: 'https://inv.nadeko.net' },
+  { kind: 'invidious', base: 'https://invidious.nerdvpn.de' },
+  { kind: 'invidious', base: 'https://yewtu.be' },
+];
+export async function serverlessVideoSearch(track) {
+  const q = `${track.artist || ''} ${track.title || ''}`.trim();
+  if (!q) throw new Error('empty_query');
+  for (const m of VIDEO_MIRRORS) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4500);
+      let url;
+      if (m.kind === 'piped') url = `${m.base}/search?q=${encodeURIComponent(q)}&filter=videos`;
+      else url = `${m.base}/api/v1/search?q=${encodeURIComponent(q)}&type=video`;
+      const r = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!r.ok) continue;
+      const body = await r.json();
+      const list = Array.isArray(body) ? body : Array.isArray(body?.items) ? body.items : [];
+      const out = [];
+      for (const it of list) {
+        if (out.length >= 6) break;
+        let id = '';
+        if (it.videoId) id = String(it.videoId);
+        else if (it.url) id = String(it.url).split('v=')[1] || String(it.url).split('/').pop();
+        if (!id || !/^[A-Za-z0-9_-]{8,16}$/.test(id)) continue;
+        const title = String(it.title || '').slice(0, 180);
+        const channel = String(it.author || it.uploaderName || it.uploader || '').slice(0, 120);
+        out.push({ videoId: id, title, channel });
+      }
+      if (out.length) return { candidates: out };
+    } catch {
+      /* try the next mirror */
+    }
+  }
+  const err = new Error('video_mirrors_failed');
+  err.serverNeeded = true;
+  throw err;
 }
 export function checkVideos(items) {
   if (serverlessMode()) return needsServer();

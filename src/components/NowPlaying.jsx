@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Heart, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Video, Volume2, VolumeX, ListMusic, Headphones, X, Radio, Star, Cloud, Mic2, ChevronDown } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
 import { formatTime, cls, num, heroBg } from '../lib/utils.js';
@@ -11,11 +11,12 @@ import CatPlaceholder from './CatPlaceholder.jsx';
 
 export default function NowPlaying() {
   const p = usePlayer();
-  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, toggleFollow, isFollowed, t, serverless } = p;
+  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, toggleFollow, isFollowed, t, serverless, previewOnly } = p;
   const { isPlaying, currentTime, duration, volume, muted, shuffle, repeat, mode, label, radio } = state;
   const [queueTab, setQueueTab] = useState(false);
   const [lyricsTab, setLyricsTab] = useState(false);
-  const [dragY, setDragY] = useState(null);
+  const [dragDy, setDragDy] = useState(0);
+  const dragRef = useRef({ y: 0, active: false, t: 0 });
 
   useEffect(() => {
     const onKey = (e) => {
@@ -45,17 +46,46 @@ export default function NowPlaying() {
   const followed = isFollowed(track.artist);
   const hasArt = !!track.artwork;
 
-  const onTouchStart = (e) => setDragY(e.touches[0].clientY);
+  // Swipe down anywhere (except scrollable lyrics / queue / sliders) closes the player.
+  const onTouchStart = (e) => {
+    if (e.target.closest && e.target.closest('.np-lyrics-col, .np-queue, .queue-panel, .range, input, textarea, select')) {
+      dragRef.current.active = false;
+      return;
+    }
+    dragRef.current = { y: e.touches[0].clientY, active: true, t: Date.now() };
+  };
+  const onTouchMove = (e) => {
+    if (!dragRef.current.active) return;
+    const dy = e.touches[0].clientY - dragRef.current.y;
+    if (dy > 0) setDragDy(Math.min(dy, 320));
+  };
   const onTouchEnd = (e) => {
-    if (dragY != null && e.changedTouches[0].clientY - dragY > 80) setNowPlayingOpen(false);
-    setDragY(null);
+    if (!dragRef.current.active) {
+      setDragDy(0);
+      return;
+    }
+    const dy = e.changedTouches[0].clientY - dragRef.current.y;
+    const quick = Date.now() - dragRef.current.t < 260 && dy > 40;
+    dragRef.current.active = false;
+    setDragDy(0);
+    if (dy > 90 || quick) setNowPlayingOpen(false);
   };
 
   return (
-    <div className="np" role="dialog" aria-modal="true" aria-label={t('np.title')} style={{ background: heroBg(`${track.artist}|${track.title}`) }}>
+    <div
+      className={cls('np', dragDy > 0 && 'is-dragging')}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('np.title')}
+      style={{ background: heroBg(`${track.artist}|${track.title}`), transform: dragDy ? `translateY(${dragDy}px)` : undefined }}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
+    >
       {hasArt && <div className="np-bg" style={{ backgroundImage: `url(${track.artwork})` }} />}
 
-      <header className="np-head" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      <header className="np-head">
         <button type="button" className="icon-btn np-close" onClick={() => setNowPlayingOpen(false)} aria-label={t('np.close')}>
           <ChevronDown size={26} />
         </button>
@@ -95,6 +125,11 @@ export default function NowPlaying() {
                 <p className="np-album" title={track.album} dir="auto">
                   {track.album}
                 </p>
+              )}
+              {previewOnly && (
+                <span className="badge-preview badge-preview--np" title={t('pb.preview30Hint')}>
+                  {t('pb.preview30')}
+                </span>
               )}
             </div>
             <div className="np-meta-actions">

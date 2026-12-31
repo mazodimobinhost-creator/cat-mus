@@ -5,14 +5,14 @@ A no-login music player with a Spotify-style look: search, 30-second previews, t
 ## Live
 
 - Play now (phone or computer, no install, no server): <https://mazodimobinhost-creator.github.io/cat-mus/>
-- Android app (APK): <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.0.apk>
+- Android app (APK): <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.1.apk>
 - Source code and the single-file build: <https://github.com/mazodimobinhost-creator/cat-mus>
 
 The live site is the single-file `cat-music.html` (published as `docs/index.html` on GitHub Pages). It runs without a server: search, 30-second previews, playlists, likes, history, local files, themes and both languages. Trending, moods, the made-for-you mix, radio, full remixes, lyrics, link playback, in-app video and accounts need the Node server; the app says so in its banner.
 
 ## Android app (APK)
 
-- Download: <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.0.apk>
+- Download: <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.1.apk>
 - Release page: <https://github.com/mazodimobinhost-creator/cat-mus/releases>
 - Install: open the download link in the phone browser, download the file, open it, and allow "install unknown apps" for the browser when Android asks. Then open **Cat Music** from the app list.
 

@@ -237,9 +237,16 @@ export default function Search() {
                   )}
                 </div>
                 {status === 'loading' && (
-                  <div className="state-box">
-                    <Loader2 size={22} className="spin" />
-                    <span>{t('search.resolving')}</span>
+                  <div className="sk-list" aria-busy="true" aria-label={t('search.resolving')}>
+                    {Array.from({ length: 7 }).map((_, i) => (
+                      <div className="sk-row" key={i}>
+                        <span className="sk sk-art" />
+                        <span className="sk-lines">
+                          <span className="sk sk-line" style={{ width: `${54 + ((i * 13) % 32)}%` }} />
+                          <span className="sk sk-line sk-line--sm" style={{ width: `${26 + ((i * 9) % 22)}%` }} />
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 )}
                 {status === 'error' && (
@@ -279,9 +286,14 @@ export default function Search() {
                   {remixStatus === 'ok' && remixes.length > 0 && <span className="sec-hint">{t(serverless ? 'search.remixCountLocal' : 'search.remixCount', { n: num(remixes.length) })}</span>}
                 </div>
                 {remixStatus === 'loading' && (
-                  <div className="state-box">
-                    <Loader2 size={22} className="spin" />
-                    <span>{t('search.resolving')}</span>
+                  <div className="sk-grid" aria-busy="true" aria-label={t('search.resolving')}>
+                    {Array.from({ length: 8 }).map((_, i) => (
+                      <div className="sk-card" key={i}>
+                        <span className="sk sk-cover" />
+                        <span className="sk sk-line" style={{ width: `${60 + ((i * 7) % 26)}%` }} />
+                        <span className="sk sk-line sk-line--sm" style={{ width: '38%' }} />
+                      </div>
+                    ))}
                   </div>
                 )}
                 {remixStatus === 'error' && (

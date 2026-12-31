@@ -23,10 +23,14 @@ function readDisk() {
   return null;
 }
 function writeDisk(data) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, FILE);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data));
+    fs.renameSync(tmp, FILE);
+  } catch (e) {
+    // read-only filesystem (serverless): keep the data in memory only
+  }
 }
 function isFresh(d) {
   return !!d && Date.now() - Date.parse(d.updatedAt || 0) < TTL;

@@ -16,6 +16,7 @@ import {
   apiLogout,
   getArtistNew,
   serverlessMode,
+  deviceAccountsMode,
 } from './api.js';
 import { translate, setI18nLang } from './i18n.js';
 import {
@@ -30,7 +31,8 @@ import {
 } from './idb.js';
 import { applyTheme } from './themes.js';
 import { loadScApi } from './sc.js';
-import { normKey, formatDateOnly } from './utils.js';
+import { normKey, formatDateOnly, APP_VERSION, haptic, isCellular } from './utils.js';
+import { localRegister, localLogin, localMe, localLogout, localSaveData } from './localAuth.js';
 
 export const LS = {
   likes: 'catmusic.likes.v1',
@@ -67,6 +69,7 @@ const DEFAULT_SETTINGS = {
   crossfade: false,
   eq: 'flat',
   autoCache: true,
+  wifiOnly: false,
   alarm: { enabled: false, time: '07:00', track: null, lastFired: '' },
 };
 
@@ -492,6 +495,7 @@ export function PlayerProvider({ children }) {
   const [followed, setFollowed] = useState(() => loadLS(LS.followed, {}));
   const [stats, setStats] = useState(() => loadLS(LS.stats, { totalSeconds: 0, tracks: {}, artists: {} }));
   const [localTracks, setLocalTracks] = useState(() => loadLS(LS.local, []));
+  const [localBytes, setLocalBytes] = useState(0);
   const [offline, setOffline] = useState({ count: 0, bytes: 0 });
 
   const likedRef = useRef(liked);
@@ -647,46 +651,123 @@ export function PlayerProvider({ children }) {
   }, []);
   applyVolumeRef.current = applyVolume;
 
-  const ensureAudioGraph = useCallback(() => {
+  // ======================================================
+  // Audio graph (EQ + visualizer): OPTIONAL, never on the default playback path
+  // ======================================================
+  // Sound always comes from the plain <audio> element first. The Web Audio graph is attached only
+  // when the user picked a non-flat EQ, and only when the AudioContext is already running (created
+  // or resumed inside a real user gesture). If anything fails, the element keeps playing directly.
+  const graphStateRef = useRef('none'); // none | on | blocked | failed
+  const [eqGraph, setEqGraph] = useState('none');
+  const setGraphState = useCallback((v) => {
+    graphStateRef.current = v;
+    setEqGraph(v);
+  }, []);
+
+  const eqWantsGraph = useCallback(() => {
+    const eq = settingsRef.current.eq;
+    return !!eq && eq !== 'flat';
+  }, []);
+
+  const connectEqNodes = useCallback(
+    (ctx, audio) => {
+      if (eqNodesRef.current) return true;
+      let src = null;
+      try {
+        const low = ctx.createBiquadFilter();
+        low.type = 'lowshelf';
+        low.frequency.value = 110;
+        const mid = ctx.createBiquadFilter();
+        mid.type = 'peaking';
+        mid.frequency.value = 1100;
+        mid.Q.value = 0.9;
+        const high = ctx.createBiquadFilter();
+        high.type = 'highshelf';
+        high.frequency.value = 7000;
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.82;
+        src = ctx.createMediaElementSource(audio);
+        src.connect(low);
+        low.connect(mid);
+        mid.connect(high);
+        high.connect(analyser);
+        analyser.connect(ctx.destination);
+        eqNodesRef.current = { low, mid, high };
+        analyserRef.current = analyser;
+        applyEqRef.current();
+        setGraphState('on');
+        return true;
+      } catch (e) {
+        // The element may now be routed into the context: connect it straight to the output so sound stays.
+        try {
+          if (src) src.connect(ctx.destination);
+        } catch {
+          /* ignore */
+        }
+        console.warn('[audio] equalizer graph failed, using direct playback:', e?.message || e);
+        setGraphState('failed');
+        return false;
+      }
+    },
+    [setGraphState]
+  );
+
+  const tryAttachGraph = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (srcKindRef.current === 'external') return; // cross-origin preview without CORS cannot use Web Audio
-    if (audioCtxRef.current) {
-      if (audioCtxRef.current.state === 'suspended') audioCtxRef.current.resume().catch(() => {});
+    if (graphStateRef.current === 'on' || graphStateRef.current === 'failed') return;
+    if (!eqWantsGraph()) return;
+    const kind = srcKindRef.current;
+    // Cross-origin previews without CORS (no-server build) cannot go through Web Audio; blobs and local files can.
+    const webAudioSafe = kind === 'local' || kind === 'cache' || !serverlessMode();
+    if (!webAudioSafe) {
+      setGraphState('failed');
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    try {
-      const ctx = new AC();
-      const src = ctx.createMediaElementSource(audio);
-      const low = ctx.createBiquadFilter();
-      low.type = 'lowshelf';
-      low.frequency.value = 110;
-      const mid = ctx.createBiquadFilter();
-      mid.type = 'peaking';
-      mid.frequency.value = 1100;
-      mid.Q.value = 0.9;
-      const high = ctx.createBiquadFilter();
-      high.type = 'highshelf';
-      high.frequency.value = 7000;
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.82;
-      src.connect(low);
-      low.connect(mid);
-      mid.connect(high);
-      high.connect(analyser);
-      analyser.connect(ctx.destination);
-      audioCtxRef.current = ctx;
-      eqNodesRef.current = { low, mid, high };
-      analyserRef.current = analyser;
-      applyEqRef.current();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    } catch (e) {
-      console.warn('[audio] graph failed:', e?.message || e);
+    if (!AC) {
+      setGraphState('failed');
+      return;
     }
-  }, []);
+    try {
+      let ctx = audioCtxRef.current;
+      if (!ctx) {
+        ctx = new AC();
+        audioCtxRef.current = ctx;
+      }
+      const go = () => {
+        const c = audioCtxRef.current;
+        if (!c) return;
+        if (c.state === 'running') {
+          connectEqNodes(c, audio);
+        } else if (graphStateRef.current !== 'blocked') {
+          // Autoplay rule: the context is still suspended. Keep direct playback and retry on the next tap.
+          setGraphState('blocked');
+        }
+      };
+      if (ctx.state === 'running') {
+        go();
+      } else {
+        try {
+          const pr = ctx.resume();
+          if (pr && pr.then) pr.then(go).catch(() => setGraphState('blocked'));
+          else go();
+        } catch {
+          setGraphState('blocked');
+        }
+      }
+    } catch (e) {
+      try {
+        if (audioCtxRef.current && audioCtxRef.current.close) audioCtxRef.current.close();
+      } catch {
+        /* ignore */
+      }
+      audioCtxRef.current = null;
+      console.warn('[audio] equalizer unavailable, using direct playback:', e?.message || e);
+      setGraphState('failed');
+    }
+  }, [connectEqNodes, eqGraph, eqWantsGraph, setGraphState]);
 
   const getAnalyser = useCallback(() => analyserRef.current, []);
 
@@ -749,6 +830,7 @@ export function PlayerProvider({ children }) {
 
   const autoCache = useCallback(
     async (track, quality, url) => {
+      if (settingsRef.current.wifiOnly && isCellular()) return;
       const key = audioCacheKey(track, quality);
       try {
         const existing = await getCachedAudio(key);
@@ -1423,13 +1505,13 @@ export function PlayerProvider({ children }) {
         /* ignore */
       }
       if (cur.isPlaying) {
-        ensureAudioGraph();
         if (st.crossfade) startFadeIn();
         else {
           fadeRef.current = 1;
           applyVolumeRef.current();
         }
         const p = audio.play();
+        tryAttachGraph();
         if (p && p.catch) {
           p.catch((err) => {
             if (err && err.name === 'NotAllowedError') {
@@ -1553,8 +1635,8 @@ export function PlayerProvider({ children }) {
       if (!audio) return;
       if (s.isPlaying) {
         if (audio.getAttribute('src')) {
-          ensureAudioGraph();
           const p = audio.play();
+          tryAttachGraph();
           if (p && p.catch) {
             p.catch((err) => {
               if (err && err.name === 'NotAllowedError') dispatch({ type: 'SET_PLAYING', value: false });
@@ -1626,7 +1708,35 @@ export function PlayerProvider({ children }) {
   // EQ + speed effects
   useEffect(() => {
     applyEq();
+    if (settings.eq && settings.eq !== 'flat') tryAttachGraph();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.eq, applyEq]);
+
+  // First real touch / click / key wakes the AudioContext so the EQ graph can attach (autoplay rules).
+  useEffect(() => {
+    const onGesture = () => {
+      const ctx = audioCtxRef.current;
+      if (graphStateRef.current === 'on') {
+        if (ctx && ctx.state === 'suspended' && stateRef.current.isPlaying) {
+          try {
+            ctx.resume().catch(() => {});
+          } catch {
+            /* ignore */
+          }
+        }
+        return;
+      }
+      if (eqWantsGraph()) tryAttachGraph();
+    };
+    document.addEventListener('pointerdown', onGesture, true);
+    document.addEventListener('keydown', onGesture, true);
+    document.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', onGesture, true);
+      document.removeEventListener('keydown', onGesture, true);
+      document.removeEventListener('touchstart', onGesture, true);
+    };
+  }, [eqWantsGraph, tryAttachGraph]);
 
   useEffect(() => {
     const s = stateRef.current;
@@ -2020,6 +2130,11 @@ export function PlayerProvider({ children }) {
         added.push(track);
       }
       if (added.length) {
+        try {
+          setLocalBytes((b) => b + files.reduce((sum, f) => sum + (f?.size || 0), 0));
+        } catch {
+          /* ignore */
+        }
         setLocalTracks((prev) => [...added, ...prev]);
         notify(added.length === 1 ? t('t.localAddedOne', { title: added[0].title }) : t('t.localAddedMany', { n: added.length }));
       }
@@ -2040,6 +2155,12 @@ export function PlayerProvider({ children }) {
       localUrlsRef.current.delete(lk);
     }
     await delLocalFile(track.id);
+    try {
+      const stored = await listLocalFiles();
+      setLocalBytes(stored.reduce((sum, f) => sum + (f?.blob?.size || 0), 0));
+    } catch {
+      /* ignore */
+    }
     setLocalTracks((prev) => prev.filter((t) => t.id !== track.id));
     setLiked((prev) => {
       if (!prev[track.id]) return prev;
@@ -2063,6 +2184,11 @@ export function PlayerProvider({ children }) {
             /* ignore */
           }
         }
+      }
+      try {
+        setLocalBytes(stored.reduce((sum, f) => sum + (f?.blob?.size || 0), 0));
+      } catch {
+        /* ignore */
       }
       // Drop saved local tracks whose file is gone (browser storage cleared or blocked).
       setLocalTracks((prev) => {
@@ -2502,6 +2628,14 @@ export function PlayerProvider({ children }) {
     let alive = true;
     (async () => {
       try {
+        if (deviceAccountsMode()) {
+          const me = localMe();
+          if (!alive || !me?.user) return;
+          setUser(me.user);
+          if (me.data) applyAccountData(me.data);
+          setSyncState({ status: 'synced', at: Date.now(), local: true });
+          return;
+        }
         const me = await apiMe();
         if (!alive || !me?.user) return;
         const merged = await apiMerge(buildPayload());
@@ -2510,7 +2644,7 @@ export function PlayerProvider({ children }) {
         applyAccountData(merged.data);
         setSyncState({ status: 'synced', at: Date.now() });
       } catch {
-        /* not signed in or offline */
+        /* not signed in, or the server is not reachable right now */
       }
     })();
     return () => {
@@ -2523,6 +2657,17 @@ export function PlayerProvider({ children }) {
     async (mode, username, password) => {
       setAuthBusy(true);
       try {
+        if (deviceAccountsMode()) {
+          // No server configured (single-file build / Android APK): device-only account.
+          const fn = mode === 'register' ? localRegister : localLogin;
+          const res = await fn(username, password, buildPayload());
+          if (!res?.user) return { ok: false, error: t('t.errAuthNet') };
+          setUser(res.user);
+          if (res.data) applyAccountData(res.data);
+          setSyncState({ status: 'synced', at: Date.now(), local: true });
+          notify(mode === 'register' ? t('t.accRegisteredLocal') : t('t.accLoggedInLocal'));
+          return { ok: true };
+        }
         const fn = mode === 'register' ? apiRegister : apiLogin;
         const res = await fn(username, password, buildPayload());
         if (!res?.user) return { ok: false, error: t('t.errAuthNet') };
@@ -2533,9 +2678,8 @@ export function PlayerProvider({ children }) {
         return { ok: true };
       } catch (e) {
         const code = e?.code;
-        const key = e?.serverNeeded
-          ? 't.needServer'
-          : code === 'bad_credentials'
+        const key =
+          code === 'bad_credentials'
             ? 't.errAuthBad'
             : code === 'username_taken'
               ? 't.errAuthTaken'
@@ -2543,7 +2687,11 @@ export function PlayerProvider({ children }) {
                 ? 't.errAuthUser'
                 : code === 'bad_password'
                   ? 't.errAuthPass'
-                  : 't.errAuthNet';
+                  : code === 'storage'
+                    ? 't.errAuthStorage'
+                    : e?.serverNeeded
+                      ? 't.needServer'
+                      : 't.errAuthOffline';
         return { ok: false, error: t(key), code };
       } finally {
         setAuthBusy(false);
@@ -2554,7 +2702,8 @@ export function PlayerProvider({ children }) {
 
   const logout = useCallback(async () => {
     try {
-      await apiLogout();
+      if (deviceAccountsMode()) localLogout();
+      else await apiLogout();
     } catch {
       /* ignore */
     }
@@ -2567,6 +2716,12 @@ export function PlayerProvider({ children }) {
     if (!user) return;
     try {
       setSyncState((s) => ({ ...s, status: 'syncing' }));
+      if (deviceAccountsMode()) {
+        const ok = localSaveData(buildPayload());
+        setSyncState({ status: ok ? 'synced' : 'error', at: Date.now(), local: true });
+        notify(ok ? t('t.accLocalSaved') : t('t.accSyncFail'), ok ? 'info' : 'error');
+        return;
+      }
       await apiSync(buildPayload());
       setSyncState({ status: 'synced', at: Date.now() });
       notify(t('t.accSynced'));
@@ -2582,6 +2737,11 @@ export function PlayerProvider({ children }) {
     const t = setTimeout(async () => {
       try {
         setSyncState((s) => ({ ...s, status: 'syncing' }));
+        if (deviceAccountsMode()) {
+          const ok = localSaveData(buildPayload());
+          setSyncState({ status: ok ? 'synced' : 'error', at: Date.now(), local: true });
+          return;
+        }
         await apiSync(buildPayload());
         setSyncState({ status: 'synced', at: Date.now() });
       } catch {
@@ -2596,7 +2756,8 @@ export function PlayerProvider({ children }) {
     if (!user) return undefined;
     const onVis = () => {
       if (document.visibilityState === 'hidden') {
-        apiSync(buildPayload()).catch(() => {});
+        if (deviceAccountsMode()) localSaveData(buildPayload());
+        else apiSync(buildPayload()).catch(() => {});
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -2622,6 +2783,16 @@ export function PlayerProvider({ children }) {
   const likedList = useMemo(() => Object.values(liked).filter(Boolean), [liked]);
   const historyList = useMemo(() => history.map((h) => h.track).filter(Boolean), [history]);
   const hasQueue = state.order.length > 0;
+  // True while the 30-second catalog preview is playing (so the UI can say so instead of looking cut off).
+  const previewOnly = !!(
+    currentTrack &&
+    state.mode === 'audio' &&
+    currentTrack.source !== 'local' &&
+    currentTrack.source !== 'soundcloud' &&
+    !currentTrack.videoOnly &&
+    state.duration > 0 &&
+    state.duration <= 31.5
+  );
   const jumpTo = useCallback((pos) => {
     dispatch({ type: 'JUMP', pos });
   }, []);
@@ -2632,6 +2803,7 @@ export function PlayerProvider({ children }) {
       t,
       lang,
       serverless,
+      localAccounts: deviceAccountsMode(),
       currentTrack,
       currentUid,
       currentIndex: state.pos,
@@ -2647,10 +2819,14 @@ export function PlayerProvider({ children }) {
       likedList,
       historyList,
       getAnalyser,
+      eqGraph,
+      previewOnly,
+      appVersion: APP_VERSION,
       liked,
       playlists,
       history,
       localTracks,
+      localBytes,
       followed,
       followedReleases,
       stats,
@@ -2699,7 +2875,10 @@ export function PlayerProvider({ children }) {
       linkBusy,
       registerSlot,
       retryCurrent,
-      togglePlay: () => dispatch({ type: 'TOGGLE_PLAY' }),
+      togglePlay: () => {
+        haptic(6);
+        dispatch({ type: 'TOGGLE_PLAY' });
+      },
       play: () => dispatch({ type: 'SET_PLAYING', value: true }),
       pause: () => dispatch({ type: 'SET_PLAYING', value: false }),
       next,
@@ -2740,6 +2919,7 @@ export function PlayerProvider({ children }) {
       playlists,
       history,
       localTracks,
+      localBytes,
       followed,
       followedReleases,
       stats,
@@ -2757,6 +2937,8 @@ export function PlayerProvider({ children }) {
       sleepAt,
       linkBusy,
       isLikedCurrent,
+      eqGraph,
+      previewOnly,
       removeQueueItem,
       clearQueue,
       shuffleQueue,
