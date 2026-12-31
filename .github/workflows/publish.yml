@@ -1,0 +1,62 @@
+name: Publish bundle (temporary)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base URL of the staged bundle
+        required: true
+      message:
+        description: Commit message
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download bundle
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "$BASE/__pub_bundle.zip" -o /tmp/bundle.zip
+          rm -rf /tmp/bundle && mkdir -p /tmp/bundle
+          cd /tmp/bundle && unzip -q /tmp/bundle.zip
+          ls -l manifest.json
+      - name: Apply files
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil, hashlib
+          b = '/tmp/bundle'
+          m = json.load(open(os.path.join(b, 'manifest.json')))
+          ws = os.environ['GITHUB_WORKSPACE']
+          n = 0
+          for f in m['files']:
+              src = os.path.join(b, f['url'])
+              data = open(src, 'rb').read()
+              assert hashlib.sha256(data).hexdigest() == f['sha256'], 'sha mismatch ' + f['path']
+              dst = os.path.join(ws, f['path'])
+              os.makedirs(os.path.dirname(dst), exist_ok=True)
+              shutil.copyfile(src, dst)
+              n += 1
+          for d in m.get('delete', []):
+              p = os.path.join(ws, d)
+              if os.path.exists(p):
+                  os.remove(p)
+          print('applied', n, 'files')
+          PY
+      - name: Commit and push
+        env:
+          MSG: ${{ inputs.message }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "$MSG" || echo "nothing to commit"
+          git push origin HEAD:main
