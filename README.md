@@ -1,1 +1,121 @@
-# cat-mus
+# Cat Music | کت میوزیک
+
+A no-login music player with a Spotify-style look: search, 30-second previews, trending, moods, remixes, radio, synced lyrics, YouTube music videos, SoundCloud and Spotify links, playlists, local files, offline cache, optional accounts, PWA install — all in Persian (RTL) and English (LTR).
+
+## Run
+
+```bash
+npm install
+npm run dev        # build the client and start the server on http://localhost:3000
+npm run build      # build the hosted client into dist/
+npm run start      # start the Express server (serves dist/ + /api)
+npm run scan       # refresh the "new releases" cache once
+npm run build:single   # build the one-file app: ./cat-music.html
+```
+
+Server: Node + Express 4 (`server/`), state in `data/*.json` (users, caches). Client: React 18 + Vite in `src/`.
+
+## What changed in the third pass
+
+- **Spotify-style skin (default dark theme).** `#121212` page, `#181818` / `#282828` surfaces, 1px hairlines, Spotify green `#1DB954` (`#1ed760` on hover) for primary actions and play buttons. Left sidebar (Home / Search / Your Library; mirrored on the right in Persian) with a green active state, top bar with back / forward, language switch, settings and a profile chip, rows of rounded album-art cards that lift on hover, section headings with "Show all", and a Spotify-like bottom bar: cover, title + artist, heart, green circular play/pause, thin seek bar that turns green on hover, radio, video, queue, device and volume. Mobile: mini player above a bottom nav (Home / Search / Your Library) and a full-screen now-playing sheet. Page headers use a soft gradient derived from the current song/collection colour. The cat stays in the logo, the app icon, the fallback cover and a few small places. The other themes (light, midnight, neon, sunset, ocean) and 9 accents are still in Settings; the default is the dark theme with the green accent.
+- **Fonts.** Figtree for Latin text (geometric, round, tight tracking on headings) and Vazirmatn for Persian. Both are bundled with the app (no CDN).
+- **Persian + English.** A language switcher in the top bar and in Settings (فارسی / English) changes every string and flips `dir` (`rtl` / `ltr`). The choice is saved in `localStorage` and in account settings. All strings live in `src/lib/i18n.js`; components use `t('key')`. API errors are localized through error codes.
+- **Single-file build.** `npm run build:single` writes `cat-music.html` (about 1.7 MB): CSS, JS and fonts are inlined, icons and the manifest are data URIs. External requests happen only when you play something (iTunes previews, YouTube/SoundCloud if configured).
+- **New files:** `src/lib/i18n.js`, `vite.single.config.js`, `scripts/build-single.mjs`, `cat-music.html`, screenshots in `shots/`.
+
+## Languages
+
+- Switcher: top bar (`English` / `فارسی` button) and Settings → Language.
+- Stored in `catmusic.settings.v1` (`lang`) and synced to the account (`settings.lang`, whitelisted in `server/auth.js`).
+- Direction and `lang` are applied to `<html>` before the first paint (`src/main.jsx`).
+- To add a string: add the key to both `FA` and `EN` in `src/lib/i18n.js`.
+
+## Single-file build for a phone (`cat-music.html`)
+
+1. Run `npm run build:single` (or use the file already in the repo root).
+2. Copy `cat-music.html` to the phone and open it in the browser (Chrome/Safari). No server, no install needed.
+3. In the app, the banner and the sidebar note say you are in the no-server mode.
+
+### Works from a plain file (no server)
+
+| Feature | How |
+| --- | --- |
+| Open UI, themes, accents, language (fa/en), RTL/LTR | All bundled |
+| Search songs | Direct `itunes.apple.com/search` (CORS-enabled) |
+| 30-second previews | Direct iTunes preview URLs (no proxy) |
+| Remixes tab | iTunes searches with remix terms (no Deezer/YouTube) |
+| Playlists, likes, history, follow, stats, queue, radio toggle UI | `localStorage` (radio auto-extend needs the server) |
+| Local audio files (mp3/m4a/wav/ogg) | IndexedDB in the browser |
+| Lyrics panel, video button | Hidden in no-server mode |
+
+### Needs the Cat Music server
+
+| Feature | Why |
+| --- | --- |
+| Trending (Deezer / iTunes / YouTube / Iran) | `/api/trends` |
+| Moods, "Made for you" mix, radio auto-extend | `/api/moods`, `/api/mix`, `/api/radio` |
+| Full remixes (Deezer + YouTube sources) | `/api/remixes` |
+| New releases scan | `/api/new-releases` |
+| Lyrics + Persian translation | `/api/lyrics` (LRCLIB) |
+| Link paste (YouTube, SoundCloud, Deezer, Spotify, Apple Music, pages) | `/api/resolve-link` |
+| In-app music video (YouTube) and SoundCloud widget | `/api/video`, `/api/resolve-link` (the video button opens a YouTube search instead) |
+| Accounts, sync, offline cache | `/api/auth/*`, `/api/audio` |
+| Higher-quality (256 kbps) previews via the audio proxy | `/api/audio` |
+
+To use the single file **with** a server: open Settings → "Server address (optional)" and enter the server origin (for example `https://music.example.com`), or add `?api=https://music.example.com` to the file URL. The file then calls that server for the features above (the server must allow CORS for that origin; accounts need cookies on that origin). Leave it empty for no-server mode.
+
+`data/users.json`, `data/trends.json`, `data/moods.json`, `data/lyrics-cache.json`, `data/video-cache.json` and `data/new-releases.json` are runtime caches/data; `data/users.json` is ignored by git.
+
+## Project layout
+
+```
+src/
+  main.jsx            entry: fonts, theme + language before first paint, service worker (hosted only)
+  App.jsx             shell: sidebar, top bar (back/forward, language, settings, profile), views, overlays, toasts
+  styles.css          Spotify-style skin + themes + responsive rules (logical properties for RTL)
+  lib/
+    store.jsx         player engine (audio, YouTube, SoundCloud), queue, likes, playlists, settings, sync, radio, sleep, alarm
+    i18n.js           fa/en dictionary, number/date helpers, genre chips, suggestions
+    api.js            server API, single-file/no-server mode, direct iTunes fallback
+    themes.js         themes + accents
+    idb.js            offline audio cache + local files (IndexedDB)
+    utils.js          time/number formatting, hash colour for page gradients
+  components/         PlayerBar, NowPlaying, QueueList, LyricsPanel, TrackRow, TrackCard, SettingsModal, AccountModal, ...
+  views/              Home, Search, Library, PlaylistView, CollectionView
+server/
+  index.js            Express routes + static dist + SPA fallback
+  auth.js, links.js, catalog.js, youtube.js, trends.js, moods.js, mix.js, lyrics.js, newReleases.js
+public/               manifest, service worker, icons
+scripts/build-single.mjs, vite.single.config.js
+cat-music.html        generated single-file app
+shots/                screenshots of the main screens
+```
+
+## API (summary)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | health check |
+| GET | `/api/search?q=` | iTunes + Deezer search |
+| GET | `/api/remixes?q=` | remixes from iTunes, Deezer, YouTube |
+| GET | `/api/new-releases` | cached new releases |
+| GET | `/api/trends` | trending by source (deezer, itunes, youtube, iran) |
+| GET | `/api/moods` | 4 mood playlists |
+| POST | `/api/mix` | made-for-you mix from seeds |
+| POST | `/api/radio` | similar tracks for the queue |
+| GET | `/api/artist-new?artist=` | new releases for one artist |
+| GET | `/api/lyrics?artist=&title=&duration=` | synced lyrics + Persian translation |
+| POST | `/api/resolve-link` | YouTube / SoundCloud / Deezer / Spotify / Apple Music / page → playable track |
+| GET | `/api/video`, POST `/api/videos/check` | YouTube music video search |
+| GET | `/api/audio?url=` | audio proxy (allow-listed hosts, Range) |
+| POST/GET/PUT | `/api/auth/register, login, logout, me, merge, sync` | optional accounts (bcrypt) |
+
+## Notes and limits
+
+- Local files are kept in the browser's IndexedDB. If the browser blocks storage (private window, some `file://` modes on iPhone), the app still opens and plays the file for that session, and shows a warning that it will not be kept after the page closes.
+- Previews are the legal 30-second catalog previews; no DRM or paid content is bypassed. Music videos play through YouTube's official embed and SoundCloud through its official widget, when YouTube/SoundCloud allow embedding in the current environment.
+- The alarm and sleep timer only run while the app (or the installed PWA) is open.
+- Accounts use a cookie session; the single-file build served from a phone has no accounts (no server), and the app says so.
+- No email/password reset for accounts: keep the password safe.
+- The service worker (PWA install, offline shell) exists only in the hosted build, not in `cat-music.html`.
+- `file://` pages and static hosting differ in one detail: browsers block cookies for `file://`, so accounts and the audio proxy are the only parts that really need a server origin. Everything listed under "works from a plain file" was verified over a static server without `/api` (the same conditions as a plain file).

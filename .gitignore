@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-single/
+*.log
+.DS_Store
+data/users.json
+data/trends.json
+data/new-releases.json
+data/moods.json
+data/lyrics-cache.json
+data/video-cache.json
+data/*.tmp
+*.mp3
+shot-*.png
