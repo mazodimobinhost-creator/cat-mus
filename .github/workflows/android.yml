@@ -51,10 +51,10 @@ jobs:
           cp public/icons/icon-192.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           ls -l android/app/src/main/assets/cat-music.html android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
 
-      - name: Create the debug keystore used to sign the APK
+      - name: Check the fixed release keystore
         run: |
-          mkdir -p "$HOME/.android"
-          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          test -f android/keystore/catmusic-release.jks || { echo "missing android/keystore/catmusic-release.jks"; exit 1; }
+          keytool -list -keystore android/keystore/catmusic-release.jks -storepass catmusic-release | head -8
 
       - name: Build the release APK
         run: gradle -p android assembleRelease --no-daemon --console=plain -PCAT_SERVER_URL="${{ github.event.inputs.server_url }}" 2>&1 | tee build.log
@@ -77,17 +77,19 @@ jobs:
         with:
           name: Cat Music ${{ github.ref_name }} (Android APK)
           body: |
-            Cat Music 1.0.1 for Android: a thin WebView shell that opens the bundled single-file player, fully usable offline.
+            Cat Music 1.0.2 for Android: a thin WebView shell that opens the bundled single-file player, fully usable offline.
 
-            What is new in 1.0.1:
-            - Sound fixed: playback goes straight through the plain HTMLAudioElement. The Web Audio graph (EQ) is only created when the EQ is set to something other than "flat", and it resumes on the first tap.
-            - 30-second previews are clearly marked "30s preview" in the mini player and the now-playing screen.
-            - Premium dark Spotify-style look, animated now-playing (cover art expands, swipe down to close), collapsing mini player, like animation, skeleton loaders, haptics.
-            - Phone settings sheet: playback/EQ, look & language, storage (offline cache, local files, cache clear, Wi-Fi-only downloads), about + server address.
-            - Accounts work: create account / sign in / sign out / stays signed in after restart. Stored on the device (PBKDF2-hashed password); optional server address in Settings for online features.
-            - Local files, themes, lyrics, in-app music video, radio, mixes, moods, trends, new releases, remixes.
+            What is new in 1.0.2:
+            - Search results only show real matches; "See all" shows the full list and "more from SoundCloud" adds full tracks.
+            - Tapping an artist name opens an artist page with the full track list of that artist.
+            - The mini player stays fixed above the tab bar on every screen and never scrolls away.
+            - Shuffle and the new "Remixes" sheet for the current track and from every track menu.
+            - Gear button in the Home and Library headers, the top bar and the mobile tab bar; Settings has its four tabs and every toggle works.
+            - Smoother motion: cover art expands into Now Playing, animated equalizer on the playing row, like pop, page transitions, skeletons.
+            - Full-length tracks from SoundCloud when a Cat Music server is set in Settings (SoundCloud's public API has no browser CORS, so it needs the server); otherwise the 30-second preview plays with its badge.
+            - Signed with one fixed release key, so 1.0.2 installs over 1.0.1 as an update.
 
-            App name "Cat Music", cat launcher icon, background playback with a simple notification, local file picker, back button support. minSdk 24 (Android 7.0+), targetSdk 35. Signed with the Android debug key.
+            App name "Cat Music", cat launcher icon, background playback with a simple notification, local file picker, back button support. minSdk 24 (Android 7.0+), targetSdk 35.
 
             How to install:
             1. Open this release page on your phone and download the `.apk` file below.
