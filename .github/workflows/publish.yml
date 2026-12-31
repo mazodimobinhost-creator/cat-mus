@@ -20,7 +20,7 @@ jobs:
           exec > /tmp/step.log 2>&1
           set -x
           curl -fsSL --retry 6 --retry-delay 3 -o /tmp/bundle.zip "https://painting-gps-stat-timeline.trycloudflare.com/bundle.zip"
-          echo "aa9265b24edcb067e597c17ae3281b5c046b0ae81ab2995ca93259526ad5a0c0  /tmp/bundle.zip" | sha256sum -c -
+          echo "223e1c3deb412db19ddbb52f233a150f6cd0a58c206d45b6b65134cd1ea15122  /tmp/bundle.zip" | sha256sum -c -
           rm -rf /tmp/extract && mkdir -p /tmp/extract
           unzip -q -o /tmp/bundle.zip -d /tmp/extract
           cp -a /tmp/extract/. .
