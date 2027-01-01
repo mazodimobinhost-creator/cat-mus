@@ -210,6 +210,144 @@ export function getArtist(name) {
   if (serverlessMode()) return itunesArtist(name);
   return json(`/api/artist?name=${encodeURIComponent(name || '')}`);
 }
+
+// ---------- 1.0.3: entities (artists / albums / categorized search) + audio asset resolution ----------
+function absolutePlayback(a) {
+  if (!a) return null;
+  let playbackUrl = a.playbackUrl || '';
+  if (playbackUrl && playbackUrl.startsWith('/api/')) playbackUrl = `${apiUrl(playbackUrl)}`;
+  let widgetUrl = a.widgetUrl || '';
+  return { ...a, playbackUrl, widgetUrl };
+}
+
+/** Resolve the best audio asset for a catalog track (full own-engine stream / SoundCloud widget / 30s preview). */
+export function getPlayback(track) {
+  if (serverlessMode()) return Promise.resolve(null);
+  const u = `/api/playback?title=${encodeURIComponent(track?.title || '')}&artist=${encodeURIComponent(track?.artist || '')}&duration=${encodeURIComponent(Math.round(Number(track?.duration) || 0))}`;
+  return json(u).then(absolutePlayback).catch((e) => {
+    if (e?.serverNeeded) return null;
+    throw e;
+  });
+}
+
+async function serverlessEntities(q, signal) {
+  const [tr, ar, al] = await Promise.all([
+    itunesSearch(q, 40, signal).catch(() => []),
+    fetch(`${ITUNES}/search?term=${encodeURIComponent(q)}&media=music&entity=musicArtist&limit=12&country=us`, { signal })
+      .then((r) => r.json())
+      .then((d) => (d?.results || []).map((a) => ({ id: `it:artist:${a.artistId}`, kind: 'artist', name: a.artistName || '', artwork: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb'), genre: a.primaryGenreName || '', source: 'itunes' })))
+      .catch(() => []),
+    fetch(`${ITUNES}/search?term=${encodeURIComponent(q)}&media=music&entity=album&limit=12&country=us`, { signal })
+      .then((r) => r.json())
+      .then((d) =>
+        (d?.results || []).map((a) => ({
+          id: `it:album:${a.collectionId}`,
+          kind: 'album',
+          title: a.collectionName || '',
+          artist: a.artistName || '',
+          artwork: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
+          releaseDate: a.releaseDate || null,
+          trackCount: a.trackCount || 0,
+          type: a.trackCount && a.trackCount <= 3 ? 'single' : 'album',
+          source: 'itunes',
+        }))
+      )
+      .catch(() => []),
+  ]);
+  const tokens = cleanText(q).split(' ').filter(Boolean);
+  const match = (s) => { const h = cleanText(s); return tokens.every((x) => h.includes(x)); };
+  return {
+    query: q,
+    tracks: filterMatches(tr, q).map((t) => ({ ...t, albumId: t.itunesId ? `it:album:${t.itunesId}` : null })),
+    artists: ar.filter((a) => match(a.name)),
+    albums: al.filter((a) => match(a.title) || match(a.artist)),
+    playlists: [],
+  };
+}
+
+/** Categorized search: tracks, artists, albums, playlists. */
+export function searchEntities(q, signal) {
+  if (serverlessMode()) return serverlessEntities(q, signal);
+  return json(`/api/search/entities?q=${encodeURIComponent(q)}`, { signal });
+}
+
+async function serverlessArtistProfile(idOrName) {
+  const rawId = String(idOrName || '');
+  const m = rawId.match(/^it:artist:(\d+)$/);
+  let d;
+  if (m) {
+    const [infoR, lookR] = await Promise.all([
+      fetch(`${ITUNES}/lookup?id=${m[1]}&country=us`).then((r) => r.json()).catch(() => null),
+      fetch(`${ITUNES}/lookup?id=${m[1]}&entity=song&limit=200&country=us`).then((r) => r.json()).catch(() => null),
+    ]);
+    const info = (infoR?.results || [])[0] || {};
+    const tracks = [];
+    const seen = new Set();
+    for (const r of lookR?.results || []) {
+      const t = mapItunes(r);
+      if (!t || !t.preview || seen.has(t.id)) continue;
+      seen.add(t.id);
+      tracks.push(t);
+    }
+    d = { name: info.artistName || '', artwork: (info.artworkUrl100 || '').replace('100x100bb', '600x600bb'), tracks };
+  } else {
+    d = await itunesArtist(rawId);
+  }
+  const tracks = d.tracks || [];
+  return {
+    id: m ? rawId : `it:artist:${rawId}`,
+    kind: 'artist',
+    name: d.name || rawId,
+    artwork: d.artwork || tracks.find((t) => t.artwork)?.artwork || '',
+    biography: null,
+    popular: tracks.slice(0, 10),
+    tracks,
+    albums: [],
+    singles: [],
+    collaborations: [],
+  };
+}
+
+/** Artist profile entity by stable ID (`it:artist:…` / `dz:artist:…`) or name. */
+export function getArtistProfile(idOrName) {
+  if (serverlessMode()) return serverlessArtistProfile(idOrName);
+  return json(`/api/artists/${encodeURIComponent(idOrName || '')}`);
+}
+
+async function serverlessAlbum(id) {
+  const m = String(id || '').match(/^it:album:(\d+)$/);
+  if (!m) return null;
+  const data = await fetch(`${ITUNES}/lookup?id=${m[1]}&entity=song&limit=200&country=us`).then((r) => r.json());
+  const results = data?.results || [];
+  const first = results.find((r) => r.collectionId);
+  if (!first) return null;
+  const tracks = [];
+  const seen = new Set();
+  for (const r of results) {
+    const t = mapItunes(r);
+    if (!t || !t.preview || seen.has(t.id)) continue;
+    seen.add(t.id);
+    tracks.push(t);
+  }
+  return {
+    id,
+    kind: 'album',
+    title: first.collectionName || '',
+    artist: first.artistName || '',
+    artwork: (first.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
+    releaseDate: first.releaseDate || null,
+    trackCount: tracks.length,
+    type: first.trackCount && first.trackCount <= 3 ? 'single' : 'album',
+    tracks,
+    duration: tracks.reduce((n, t) => n + (t.duration || 0), 0),
+  };
+}
+
+/** Album entity + track listing by stable ID (`it:album:…` / `dz:album:…`). */
+export function getAlbum(id) {
+  if (serverlessMode()) return serverlessAlbum(id);
+  return json(`/api/albums/${encodeURIComponent(id || '')}`);
+}
 export function searchRemixes(q, signal) {
   if (serverlessMode()) return itunesRemixes(q, signal).then((tracks) => ({ query: q, tracks }));
   return json(`/api/remixes?q=${encodeURIComponent(q)}`, { signal });

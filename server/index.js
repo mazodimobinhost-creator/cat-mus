@@ -13,8 +13,14 @@ import { getMoods, warmMoods } from './moods.js';
 import { buildMix, getRadio, artistNew } from './mix.js';
 import { getLyrics } from './lyrics.js';
 import { resolveLink } from './links.js';
-import { scSearch, scMatch, scHealth } from './soundcloud.js';
+import { scSearch, scMatch, scHealth, resolveStream, rewriteM3u8, scHostAllowed } from './providers/soundcloud.js';
 import { getArtist } from './artist.js';
+import { getArtistProfile } from './artists.js';
+import { getAlbum } from './albums.js';
+import { searchEntities } from './search.js';
+import { resolvePlayback, soundcloudTrackAudio } from './playback.js';
+import { runMigrations } from './migrations.js';
+import { saveEntity } from './catalogStore.js';
 import {
   registerUser,
   loginUser,
@@ -53,8 +59,129 @@ app.use((req, res, next) => {
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, name: 'Cat Music', version: 3, time: new Date().toISOString() });
+  res.json({ ok: true, name: 'Cat Music', version: 4, time: new Date().toISOString() });
 });
+
+// ---------- Entity search (All / Songs / Artists / Albums / Playlists) ----------
+app.get('/api/search/entities', ah(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ query: '', tracks: [], artists: [], albums: [], playlists: [] });
+  try {
+    const limit = Math.min(100, Math.max(20, Number(req.query.limit) || 40));
+    const data = await searchEntities(q, { limit });
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json(data);
+  } catch (e) {
+    console.warn('[search/entities] failed:', e.message);
+    res.status(502).json({ error: 'search_failed', tracks: [], artists: [], albums: [], playlists: [] });
+  }
+}));
+
+// ---------- Artist profile entity ----------
+app.get('/api/artists/:id', ah(async (req, res) => {
+  const id = decodeURIComponent(String(req.params.id || '')).trim().slice(0, 140);
+  if (!id) return res.status(400).json({ error: 'bad_request' });
+  try {
+    const data = await getArtistProfile(id);
+    if (!data) return res.status(404).json({ error: 'artist_not_found' });
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.json(data);
+  } catch (e) {
+    console.warn('[artists] failed:', e.message);
+    res.status(502).json({ error: 'artist_failed' });
+  }
+}));
+
+// ---------- Album entity ----------
+app.get('/api/albums/:id', ah(async (req, res) => {
+  const id = decodeURIComponent(String(req.params.id || '')).trim();
+  try {
+    const data = await getAlbum(id);
+    if (!data) return res.status(404).json({ error: 'album_not_found' });
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.json(data);
+  } catch (e) {
+    console.warn('[albums] failed:', e.message);
+    res.status(502).json({ error: 'album_failed' });
+  }
+}));
+
+// ---------- Playback resolution (audio asset for a catalog track) ----------
+app.get('/api/playback', ah(async (req, res) => {
+  const title = String(req.query.title || '').slice(0, 160);
+  const artist = String(req.query.artist || '').slice(0, 160);
+  const duration = Number(req.query.duration) || 0;
+  const preview = String(req.query.preview || '').slice(0, 500);
+  if (!title) return res.status(400).json({ error: 'bad_request' });
+  const audio = await resolvePlayback({ title, artist, duration, preview });
+  res.json(audio);
+}));
+
+// ---------- SoundCloud stream relay (own audio engine: hls.js / <audio>) ----------
+const SC_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36', Origin: 'https://soundcloud.com', Referer: 'https://soundcloud.com/', Accept: '*/*' };
+const playlistCache = new Map();
+
+app.get('/api/sc/proxy', ah(async (req, res) => {
+  let u;
+  try {
+    u = new URL(String(req.query.u || ''));
+  } catch {
+    return res.status(400).json({ error: 'bad_url' });
+  }
+  if (u.protocol !== 'https:' || !scHostAllowed(u.hostname)) return res.status(403).json({ error: 'forbidden' });
+  const headers = { ...SC_HEADERS };
+  if (req.headers.range) headers.Range = req.headers.range;
+  let up;
+  try {
+    up = await fetch(u.href, { headers, signal: AbortSignal.timeout(15000), redirect: 'follow' });
+  } catch {
+    return res.status(502).json({ error: 'upstream_failed' });
+  }
+  if (!up.ok && up.status !== 206) {
+    try { await up.body?.cancel(); } catch { /* ignore */ }
+    return res.status(up.status === 404 ? 404 : 502).json({ error: 'upstream_error', status: up.status });
+  }
+  res.status(up.status === 206 ? 206 : 200);
+  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+    const v = up.headers.get(h);
+    if (v) res.setHeader(h, v);
+  }
+  if (!up.headers.get('content-type')) res.setHeader('Content-Type', 'audio/mp4');
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (!up.body) return res.end();
+  const nodeStream = Readable.fromWeb(up.body);
+  nodeStream.on('error', () => { try { res.destroy(); } catch { /* ignore */ } });
+  res.on('close', () => { try { nodeStream.destroy(); } catch { /* ignore */ } });
+  nodeStream.pipe(res);
+}));
+
+app.get('/api/sc/stream/:id', ah(async (req, res) => {
+  const id = String(req.params.id || '');
+  let info;
+  try {
+    info = await resolveStream(id);
+  } catch (e) {
+    const code = e.code || 'resolve_failed';
+    return res.status(code === 'drm_only' ? 409 : code === 'bad_track' ? 400 : 502).json({ error: code });
+  }
+  if (info.kind === 'progressive') return res.redirect(302, `/api/sc/proxy?u=${encodeURIComponent(info.url)}`);
+  const hit = playlistCache.get(`${id}|${info.url.slice(-40)}`);
+  let text = hit && Date.now() - hit.at < 4 * 60 * 1000 ? hit.text : '';
+  if (!text) {
+    const up = await fetch(info.url, { headers: SC_HEADERS, signal: AbortSignal.timeout(12000) });
+    if (!up.ok) return res.status(502).json({ error: 'playlist_failed', status: up.status });
+    const rawText = await up.text();
+    if (/#EXT-X-KEY:METHOD=SAMPLE-AES/i.test(rawText)) return res.status(409).json({ error: 'drm_only' });
+    text = rewriteM3u8(rawText, info.url, '/api/sc/proxy');
+    playlistCache.set(`${id}|${info.url.slice(-40)}`, { at: Date.now(), text });
+    if (playlistCache.size > 300) playlistCache.delete(playlistCache.keys().next().value);
+  }
+  res.set('Content-Type', 'application/vnd.apple.mpegurl');
+  res.set('Cache-Control', 'no-store');
+  res.set('Access-Control-Allow-Origin', '*');
+  res.send(text);
+}));
 
 // ---------- Catalog ----------
 app.get('/api/search', ah(async (req, res) => {
@@ -92,7 +219,16 @@ app.get('/api/sc/match', ah(async (req, res) => {
   if (!title) return res.json({ match: null });
   const out = await scMatch({ title, artist, duration });
   res.set('Cache-Control', 'public, max-age=3600');
-  res.json({ match: out.match || null });
+  res.json({ match: out.match || null, widget: out.widget || null });
+}));
+
+// Playback for a known SoundCloud track id (Sounds tab).
+app.get('/api/sc/playback', ah(async (req, res) => {
+  const scId = String(req.query.id || '').slice(0, 40);
+  if (!scId) return res.status(400).json({ error: 'bad_request' });
+  const audio = await soundcloudTrackAudio(scId);
+  if (!audio) return res.status(404).json({ error: 'no_audio' });
+  res.json(audio);
 }));
 
 app.get('/api/sc/health', ah(async (req, res) => {
@@ -408,6 +544,7 @@ export default app;
 if (!process.env.VERCEL) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Cat Music is running on http://localhost:${PORT}`);
+    runMigrations().catch((e) => console.warn('[db] migrations:', e.message));
     startScheduler();
     // Warm the extra catalogs in the background.
     getTrends().catch((e) => console.warn('[trends] warm failed:', e.message));

@@ -1,7 +1,7 @@
 {
   "name": "cat-music",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "description": "Cat Music - a no-login Spotify-style music player (Persian RTL) with iTunes + Deezer catalog and YouTube music videos.",
   "scripts": {
@@ -17,6 +17,7 @@
     "@fontsource/vazirmatn": "^5.1.0",
     "bcryptjs": "^2.4.3",
     "express": "^4.21.2",
+    "hls.js": "^1.7.5",
     "lucide-react": "^0.469.0",
     "pg": "^8.23.1",
     "react": "^18.3.1",

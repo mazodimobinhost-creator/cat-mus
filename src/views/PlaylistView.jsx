@@ -80,36 +80,37 @@ export default function PlaylistView() {
             </h1>
           )}
           <p className="coll-meta">{t('c.songs', { n: num(tracks.length) })}</p>
-          <div className="hero-actions">
-            <button type="button" className="btn btn-primary" disabled={!tracks.length} onClick={() => (isCurrentList ? p.togglePlay() : playList(tracks, 0, { label }))}>
-              {isCurrentList && state.isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="flip-rtl" />}
-              {isCurrentList && state.isPlaying ? t('c.pause') : t('c.play')}
-            </button>
-            <button type="button" className="btn btn-ghost" disabled={!tracks.length} onClick={() => playList(tracks, 0, { label, shuffle: true })}>
-              <Shuffle size={16} /> {t('home.shuffle')}
-            </button>
-            {!serverless && tracks.length > 1 && (
-              <button type="button" className={cls('btn btn-ghost', state.radio && isCurrentList && 'is-on')} onClick={() => (state.radio && isCurrentList ? stopRadio() : startRadio(tracks, 0, label))}>
-                <Radio size={16} /> {state.radio && isCurrentList ? t('pb.radioOn') : t('pb.radio')}
+          <div className="hero-actions pl3-actions">
+            <div className="pl3-rounds">
+              <button type="button" className="pl3-round" disabled={!tracks.length} onClick={() => playList(tracks, 0, { label, shuffle: true })} title={t('home.shuffle')} aria-label={t('home.shuffle')}>
+                <Shuffle size={18} />
               </button>
-            )}
-            <button type="button" className="btn btn-ghost btn-icon" onClick={startEdit} title={t('pl.rename')} aria-label={t('pl.rename')}>
-              <Pencil size={15} />
-            </button>
-            {!confirmDel ? (
-              <button type="button" className="btn btn-ghost btn-icon" onClick={() => setConfirmDel(true)} title={t('pl.delete')} aria-label={t('pl.delete')}>
-                <Trash2 size={15} />
+              {!serverless && tracks.length > 1 && (
+                <button type="button" className={cls('pl3-round', state.radio && isCurrentList && 'is-on')} onClick={() => (state.radio && isCurrentList ? stopRadio() : startRadio(tracks, 0, label))} title={t('pb.radio')} aria-label={t('pb.radio')}>
+                  <Radio size={18} />
+                </button>
+              )}
+              <button type="button" className="pl3-round" onClick={startEdit} title={t('pl.rename')} aria-label={t('pl.rename')}>
+                <Pencil size={17} />
               </button>
-            ) : (
-              <span className="pl-confirm">
-                <button type="button" className="btn btn-danger btn-mini" onClick={() => { deletePlaylist(playlist.id); navigate('library'); }}>
-                  {t('pl.yesDelete')}
+              {!confirmDel ? (
+                <button type="button" className="pl3-round" onClick={() => setConfirmDel(true)} title={t('pl.delete')} aria-label={t('pl.delete')}>
+                  <Trash2 size={17} />
                 </button>
-                <button type="button" className="btn btn-ghost btn-mini" onClick={() => setConfirmDel(false)}>
-                  {t('c.cancel')}
-                </button>
-              </span>
-            )}
+              ) : (
+                <span className="pl-confirm">
+                  <button type="button" className="btn btn-danger btn-mini" onClick={() => { deletePlaylist(playlist.id); navigate('library'); }}>
+                    {t('pl.yesDelete')}
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-mini" onClick={() => setConfirmDel(false)}>
+                    {t('c.cancel')}
+                  </button>
+                </span>
+              )}
+            </div>
+            <button type="button" className="play-btn play-btn--lg pl3-play" disabled={!tracks.length} onClick={() => (isCurrentList ? p.togglePlay() : playList(tracks, 0, { label }))} aria-label={isCurrentList && state.isPlaying ? t('c.pause') : t('c.play')}>
+              {isCurrentList && state.isPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" className="flip-rtl" />}
+            </button>
           </div>
         </div>
       </header>

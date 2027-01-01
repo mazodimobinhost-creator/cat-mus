@@ -49,14 +49,20 @@ public class MainActivity extends Activity {
             "var b=document.querySelector('.topbar-nav .nav-round:not([disabled])');if(b)return c(b);" +
             "}catch(e){}return false;})()";
 
-    // Reads the player state from the page: the <audio> element and the player-bar labels.
+    // Reads the player state from the page. The web app exposes window.__catNow() with the real
+    // current track (title, artist, artwork, playing, position, duration) for any engine
+    // (HTML audio, hls.js relay, SoundCloud widget, YouTube). Fallback: the desktop player-bar labels.
     private static final String JS_STATE =
             "(function(){try{" +
+            "if(window.__catNow){return window.__catNow();}" +
             "var a=document.querySelector('audio');" +
             "var p=!!(a&&!a.paused&&!a.ended);" +
             "var t=document.querySelector('.pb-title');var r=document.querySelector('.pb-artist');" +
             "return JSON.stringify({p:p,t:t?t.textContent.trim():'',a:r?r.textContent.trim():''});" +
             "}catch(e){return '';}})()";
+
+    private static final String JS_MEDIA_ACTION_PREFIX = "(function(){try{if(window.__catMediaAction){window.__catMediaAction('";
+    private static final String JS_MEDIA_ACTION_SUFFIX = "');}return true;}catch(e){return false;}})()";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -65,10 +71,13 @@ public class MainActivity extends Activity {
     private boolean lastPlaying = false;
     private String lastTitle = "";
     private String lastArtist = "";
+    private String lastArt = "";
+    private long lastPos = -100L;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poller = new Runnable() {
         @Override
         public void run() {
+            drainMediaActions();
             pollState();
             handler.postDelayed(this, POLL_MS);
         }
@@ -81,9 +90,9 @@ public class MainActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF121212);
+        root.setBackgroundColor(0xFF000000);
         webView = new WebView(this);
-        webView.setBackgroundColor(0xFF121212);
+        webView.setBackgroundColor(0xFF000000);
         root.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
@@ -191,6 +200,15 @@ public class MainActivity extends Activity {
         webView.evaluateJavascript(JS_STATE, this::handleState);
     }
 
+    private void drainMediaActions() {
+        if (webView == null) return;
+        String act;
+        while ((act = PlaybackService.pollAction()) != null) {
+            String js = JS_MEDIA_ACTION_PREFIX + act + JS_MEDIA_ACTION_SUFFIX;
+            webView.evaluateJavascript(js, null);
+        }
+    }
+
     private void handleState(String raw) {
         if (raw == null) return;
         try {
@@ -202,9 +220,14 @@ public class MainActivity extends Activity {
             boolean playing = o.optBoolean("p", false);
             String title = o.optString("t", "");
             String artist = o.optString("a", "");
-            if (playing) {
-                if (!serviceRunning || !lastPlaying || !title.equals(lastTitle) || !artist.equals(lastArtist)) {
-                    startPlayback(title, artist);
+            String art = o.optString("art", "");
+            long duration = o.optLong("d", 0);
+            long position = o.optLong("pos", 0);
+            boolean hasTrack = title != null && !title.isEmpty();
+            if (hasTrack) {
+                boolean changed = !serviceRunning || playing != lastPlaying || !title.equals(lastTitle) || !artist.equals(lastArtist) || !art.equals(lastArt) || Math.abs(position - lastPos) >= 5;
+                if (changed) {
+                    startPlayback(title, artist, art, playing, duration, position);
                 }
             } else if (serviceRunning) {
                 stopPlayback();
@@ -212,15 +235,21 @@ public class MainActivity extends Activity {
             lastPlaying = playing;
             lastTitle = title;
             lastArtist = artist;
+            lastArt = art;
+            lastPos = position;
         } catch (Exception ignored) {
         }
     }
 
-    private void startPlayback(String title, String artist) {
+    private void startPlayback(String title, String artist, String art, boolean playing, long duration, long position) {
         Intent i = new Intent(this, PlaybackService.class);
         i.setAction(PlaybackService.ACTION_UPDATE);
         i.putExtra(PlaybackService.EXTRA_TITLE, title);
         i.putExtra(PlaybackService.EXTRA_ARTIST, artist);
+        i.putExtra(PlaybackService.EXTRA_ART, art == null ? "" : art);
+        i.putExtra(PlaybackService.EXTRA_PLAYING, playing);
+        i.putExtra(PlaybackService.EXTRA_DURATION, duration);
+        i.putExtra(PlaybackService.EXTRA_POSITION, position);
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
             else startService(i);

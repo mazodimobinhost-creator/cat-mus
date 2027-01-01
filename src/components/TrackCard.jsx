@@ -5,7 +5,7 @@ import { num, isFreshRelease, yearOf, cls } from '../lib/utils.js';
 import CatPlaceholder from './CatPlaceholder.jsx';
 
 /** Square artwork card used in the rows of album-art cards on the home screen. */
-export default function TrackCard({ track, list, index, label, badge, radio }) {
+export default function TrackCard({ track, list, index, label, badge, radio, square }) {
   const p = usePlayer();
   const { state, playList, toggleFollow, isFollowed, t } = p;
   const { currentTrack: cur, isPlaying, togglePlay, mode, label: ctxLabel } = state;
@@ -30,7 +30,7 @@ export default function TrackCard({ track, list, index, label, badge, radio }) {
   };
 
   return (
-    <article className={cls('card', isCurrent && 'is-current')}>
+    <article className={cls('card', square && 'card--square', isCurrent && 'is-current')}>
       <div
         className="card-art"
         onClick={onPlay}

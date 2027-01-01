@@ -16,6 +16,7 @@ import Library from './views/Library.jsx';
 import PlaylistView from './views/PlaylistView.jsx';
 import CollectionView from './views/CollectionView.jsx';
 import Artist from './views/Artist.jsx';
+import Album from './views/Album.jsx';
 import { cls } from './lib/utils.js';
 
 const NAV = [
@@ -42,8 +43,15 @@ function StandaloneBanner({ onClose }) {
 
 export default function App() {
   const p = usePlayer();
-  const { view, playlistId, collection, artistName, openArtist, navigate, openPlaylist, openCollection, openPlaylist: _op, t, lang, serverless, settings, updateSettings, user, setAccountOpen, setSettingsOpen, settingsOpen, accountOpen, toasts, dismissToast, nowPlayingOpen, queueOpen, setQueueOpen, playlists, state, stopRadio } = p;
+  const { view, playlistId, collection, artistName, albumId, openArtist, openAlbum, navigate, openPlaylist, openCollection, t, lang, serverless, settings, updateSettings, user, setAccountOpen, setSettingsOpen, settingsOpen, accountOpen, toasts, dismissToast, nowPlayingOpen, queueOpen, setQueueOpen, playlists, state, stopRadio } = p;
   const [saClosed, setSaClosed] = useState(false);
+  const [splash, setSplash] = useState(true);
+
+  // Splash: black with green logo + tagline for a moment on launch.
+  useEffect(() => {
+    const tm = setTimeout(() => setSplash(false), 1300);
+    return () => clearTimeout(tm);
+  }, []);
   const [plModal, setPlModal] = useState(false);
   const [canBack, setCanBack] = useState(false);
   const [canFwd, setCanFwd] = useState(false);
@@ -51,9 +59,9 @@ export default function App() {
 
   // ---- view history for the back / forward buttons ----
   const colKey = collection ? `${collection.kind || ''}|${collection.title || ''}` : '';
-  const curKey = `${view}|${playlistId || ''}|${colKey}|${view === 'artist' ? artistName : ''}`;
+  const curKey = `${view}|${playlistId || ''}|${colKey}|${view === 'artist' ? artistName : ''}|${view === 'album' ? albumId : ''}`;
   const lastKeyRef = useRef(curKey);
-  const stackRef = useRef([{ view, playlistId, collection, artistName, key: curKey }]);
+  const stackRef = useRef([{ view, playlistId, collection, artistName, albumId, key: curKey }]);
   const idxRef = useRef(0);
   const skipPushRef = useRef(false);
 
@@ -70,7 +78,7 @@ export default function App() {
       refreshFlags();
       return;
     }
-    stackRef.current = [...stackRef.current.slice(0, idxRef.current + 1), { view, playlistId, collection, artistName, key: curKey }];
+    stackRef.current = [...stackRef.current.slice(0, idxRef.current + 1), { view, playlistId, collection, artistName, albumId, key: curKey }];
     idxRef.current = stackRef.current.length - 1;
     refreshFlags();
   }, [curKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -95,6 +103,7 @@ export default function App() {
       navigate('collection');
       openCollection(e.collection);
     } else if (e.view === 'artist') openArtist(e.artistName);
+    else if (e.view === 'album') openAlbum(e.albumId);
     else navigate(e.view);
   };
   const goBack = () => {
@@ -124,6 +133,8 @@ export default function App() {
         return <CollectionView />;
       case 'artist':
         return <Artist />;
+      case 'album':
+        return <Album />;
       case 'home':
       default:
         return <Home />;
@@ -132,6 +143,16 @@ export default function App() {
 
   return (
     <div className="app">
+      {/* ---------- Splash (black, green logo, tagline) ---------- */}
+      {splash && (
+        <div className="splash" role="status" aria-label={t('app.name')}>
+          <div className="splash-logo">
+            <Logo size={92} />
+          </div>
+          <div className="splash-name">Cat Music</div>
+          <div className="splash-tag">{t('app.tagline') || 'Music for every cat'}</div>
+        </div>
+      )}
       {/* ---------- Sidebar (desktop) ---------- */}
       <aside className="sidebar">
         <button type="button" className="brand" onClick={() => navigate('home')} aria-label={t('app.name')}>
@@ -228,14 +249,6 @@ export default function App() {
             <span>{t(key)}</span>
           </button>
         ))}
-        <button type="button" className={cls('mnav-item mnav-settings', settingsOpen && 'is-active')} onClick={() => setSettingsOpen(true)} aria-label={t('nav.settings')}>
-          <SettingsIcon size={22} />
-          <span>{t('nav.settings')}</span>
-        </button>
-        <button type="button" className="mnav-item mnav-me" onClick={() => setAccountOpen(true)} aria-label={t('top.profile')}>
-          {user ? <span className="profile-avatar">{(user.username || '?').slice(0, 1).toUpperCase()}</span> : <User size={22} />}
-          <span>{user ? user.username : t('nav.me')}</span>
-        </button>
       </nav>
 
       {/* ---------- Queue drawer ---------- */}

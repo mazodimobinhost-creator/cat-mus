@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { X, User, LogIn, UserPlus, LogOut, RefreshCw, CheckCircle2, AlertTriangle, Cloud, Server } from 'lucide-react';
+import { X, User, LogIn, UserPlus, LogOut, RefreshCw, CheckCircle2, AlertTriangle, Cloud, Server, Smartphone } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
 import { formatDateTime, num, cls } from '../lib/utils.js';
+import Logo from './Logo.jsx';
 
+/** Account / login sheet — "Welcome back" mockup: email or username + password, green pill Log In,
+ *  alternative sign-in ("Continue on this device"), sign-up link at the bottom. */
 export default function AccountModal() {
   const p = usePlayer();
   const { accountOpen, setAccountOpen, user, authBusy, authSubmit, logout, syncState, syncNow, likedList, playlists, history, t, localAccounts } = p;
@@ -16,6 +19,7 @@ export default function AccountModal() {
     if (!accountOpen) return undefined;
     setError('');
     setPassword('');
+    setMode('login');
     const onKey = (e) => e.key === 'Escape' && setAccountOpen(false);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -44,34 +48,25 @@ export default function AccountModal() {
 
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setAccountOpen(false)}>
-      <div className="modal modal--account" role="dialog" aria-modal="true" aria-label={t('acc.title')}>
-        <div className="modal-head">
-          <h3>
-            <User size={18} /> {t('acc.title')}
-          </h3>
-          <button type="button" className="icon-btn" onClick={() => setAccountOpen(false)} aria-label={t('c.close')}>
-            <X size={18} />
-          </button>
-        </div>
+      <div className="modal modal--account auth3" role="dialog" aria-modal="true" aria-label={t('acc.title')}>
+        <button type="button" className="icon-btn auth3-close" onClick={() => setAccountOpen(false)} aria-label={t('c.close')}>
+          <X size={20} />
+        </button>
 
         {!user ? (
           <>
-            <p className="modal-sub">{localAccounts ? t('acc.localBody') : t('acc.sub')}</p>
-            <div className="seg seg--full">
-              <button type="button" className={cls('seg-btn', mode === 'login' && 'is-active')} onClick={() => { setMode('login'); setError(''); }}>
-                <LogIn size={14} /> {t('acc.login')}
-              </button>
-              <button type="button" className={cls('seg-btn', mode === 'register' && 'is-active')} onClick={() => { setMode('register'); setError(''); }}>
-                <UserPlus size={14} /> {t('acc.register')}
-              </button>
+            <div className="auth3-logo">
+              <Logo size={54} />
             </div>
-            <form className="auth-form" onSubmit={submit}>
-              <label className="field">
-                <span className="field-label">{t('acc.username')}</span>
+            <h2 className="auth3-title">{mode === 'register' ? t('acc.register') : t('acc.welcomeBack')}</h2>
+            <p className="auth3-sub">{mode === 'register' ? t('acc.registerHint') : t('acc.welcomeSub')}</p>
+            <form className="auth3-form" onSubmit={submit}>
+              <label className="auth3-field">
+                <span>{t('acc.emailOrUser')}</span>
                 <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} placeholder={t('acc.usernamePh')} autoComplete="username" dir="ltr" maxLength={24} autoFocus required />
               </label>
-              <label className="field">
-                <span className="field-label">{t('acc.password')}</span>
+              <label className="auth3-field">
+                <span>{t('acc.password')}</span>
                 <div className="field-pass">
                   <input className="input" type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('acc.passwordPh')} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} dir="ltr" maxLength={100} required />
                   <button type="button" className="btn btn-ghost btn-mini" onClick={() => setShow((v) => !v)}>
@@ -79,29 +74,51 @@ export default function AccountModal() {
                   </button>
                 </div>
               </label>
-              {mode === 'register' && <p className="set-hint">{t('acc.registerHint')}</p>}
               {error && (
                 <div className="auth-error" role="alert">
                   <AlertTriangle size={15} /> {error}
                 </div>
               )}
-              <div className="modal-actions">
-                <button type="button" className="btn btn-ghost" onClick={() => setAccountOpen(false)}>
-                  {t('acc.later')}
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={authBusy}>
-                  {mode === 'register' ? <UserPlus size={16} /> : <LogIn size={16} />}
-                  {authBusy ? t('acc.busy') : mode === 'register' ? t('acc.registerBtn') : t('acc.loginBtn')}
-                </button>
-              </div>
+              <button type="submit" className="btn auth3-submit" disabled={authBusy}>
+                {authBusy ? t('acc.busy') : mode === 'register' ? t('acc.registerBtn') : t('acc.login')}
+              </button>
             </form>
-            <div className="auth-note">
-              {localAccounts ? <Server size={15} /> : <Cloud size={15} />}
-              <span>{localAccounts ? t('acc.localNote') : t('acc.note')}</span>
+            <div className="auth3-or">
+              <span>{t('acc.or') || 'or'}</span>
             </div>
+            <div className="auth3-alt">
+              <button type="button" className="auth3-alt-btn" onClick={() => setAccountOpen(false)}>
+                <Smartphone size={17} /> {t('acc.altSignIn')}
+              </button>
+              <div className="auth3-alt-row">
+                <span className="auth3-alt-chip">
+                  {localAccounts ? <Server size={15} /> : <Cloud size={16} />} {localAccounts ? t('acc.localSync') : t('acc.note')}
+                </span>
+              </div>
+            </div>
+            <p className="auth3-switch">
+              {mode === 'register' ? t('acc.haveAccount') : t('acc.noAccount')}{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode(mode === 'register' ? 'login' : 'register');
+                  setError('');
+                }}
+              >
+                {mode === 'register' ? t('acc.loginLink') : t('acc.signUpLink')}
+              </button>
+            </p>
           </>
         ) : (
           <>
+            <div className="modal-head">
+              <h3>
+                <User size={18} /> {t('acc.title')}
+              </h3>
+              <button type="button" className="icon-btn" onClick={() => setAccountOpen(false)} aria-label={t('c.close')}>
+                <X size={18} />
+              </button>
+            </div>
             <div className="account-card">
               <div className="account-avatar">
                 <User size={26} />

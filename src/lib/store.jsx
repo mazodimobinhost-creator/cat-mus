@@ -16,6 +16,7 @@ import {
   apiLogout,
   getArtistNew,
   scMatchTrack,
+  getPlayback,
   serverlessMode,
   deviceAccountsMode,
 } from './api.js';
@@ -71,6 +72,7 @@ const DEFAULT_SETTINGS = {
   eq: 'flat',
   autoCache: true,
   wifiOnly: false,
+  notifications: true,
   alarm: { enabled: false, time: '07:00', track: null, lastFired: '' },
 };
 
@@ -419,21 +421,52 @@ function reducer(state, a) {
     case 'SET_RADIO':
       return { ...state, radio: !!a.value };
     case 'ATTACH_SC': {
-      // A full-length SoundCloud upload was found for the current catalog track.
-      const entries = state.entries.map((e) =>
-        e.uid === a.uid ? { ...e, track: a.match ? { ...e.track, scUrl: a.match.scUrl, scId: a.match.scId, scFull: true, scDone: true } : { ...e.track, scDone: true, scMiss: true } } : e
-      );
-      if (!a.match) return { ...state, entries };
-      const tr = entries.find((e) => e.uid === a.uid)?.track;
-      return {
-        ...state,
-        entries,
-        mode: 'soundcloud',
-        currentTime: 0,
-        duration: 0,
-        video: IDLE_VIDEO,
-        sc: { ...IDLE_SC, status: 'loading', url: a.match.scUrl, title: tr?.title || a.match.title || '' },
-      };
+      // Audio resolution finished for a catalog track:
+      //  - full free stream (HLS/progressive) -> own audio engine (EQ, visualizer, queue, MediaSession)
+      //  - DRM-only upload -> SoundCloud widget fallback (full length, SoundCloud's own player)
+      //  - nothing -> 30-second preview
+      let widget = false;
+      const entries = state.entries.map((e) => {
+        if (e.uid !== a.uid) return e;
+        const t = e.track;
+        if (a.audio && (a.audio.mode === 'hls' || a.audio.mode === 'progressive') && a.audio.playbackUrl) {
+          return {
+            ...e,
+            track: {
+              ...t,
+              scDone: true,
+              scFull: true,
+              scId: t.scId || a.audio.scId,
+              scStream: { kind: a.audio.mode, url: a.audio.playbackUrl, full: true, quality: a.audio.quality || '', license: a.audio.license || '' },
+              scTitle: t.title,
+              scArtist: t.artist,
+              scArtwork: t.artwork || a.audio.artwork || '',
+            },
+          };
+        }
+        if (a.audio && a.audio.mode === 'widget' && a.audio.widgetUrl) {
+          widget = true;
+          return {
+            ...e,
+            track: { ...t, scDone: true, scFull: true, scId: t.scId || a.audio.scId, scUrl: a.audio.widgetUrl, scTitle: t.title, scArtist: t.artist, scArtwork: t.artwork || a.audio.artwork || '' },
+          };
+        }
+        return { ...e, track: { ...t, scDone: true, scMiss: true } };
+      });
+      if (widget) {
+        const tr = entries.find((e) => e.uid === a.uid)?.track;
+        return {
+          ...state,
+          entries,
+          mode: 'soundcloud',
+          currentTime: 0,
+          duration: 0,
+          video: IDLE_VIDEO,
+          sc: { ...IDLE_SC, status: 'loading', url: tr?.scUrl || '', title: tr?.title || '' },
+        };
+      }
+      // Own-engine stream attached (or miss): re-run loadCurrent for the same entry.
+      return { ...state, entries, replayNonce: (state.replayNonce || 0) + 1 };
     }
     default:
       return state;
@@ -557,6 +590,7 @@ export function PlayerProvider({ children }) {
   const [playlistId, setPlaylistId] = useState(null);
   const [collection, setCollection] = useState(null);
   const [artistName, setArtistName] = useState('');
+  const [albumId, setAlbumId] = useState('');
   const [remixTrack, setRemixTrack] = useState(null);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
@@ -570,6 +604,13 @@ export function PlayerProvider({ children }) {
     setArtistName(n);
     setCollection(null);
     setView('artist');
+  }, []);
+  const openAlbum = useCallback((id) => {
+    const v = String(id || '').trim();
+    if (!v) return;
+    setAlbumId(v);
+    setCollection(null);
+    setView('album');
   }, []);
   const openPlaylist = useCallback((id) => {
     setPlaylistId(id);
@@ -616,6 +657,8 @@ export function PlayerProvider({ children }) {
   }, []);
   const scPauseCmdRef = useRef(0);
   const scResumeRef = useRef(null);
+  const hlsRef = useRef(null);
+  const seekRef = useRef(() => {});
   const audioCtxRef = useRef(null);
   const eqNodesRef = useRef(null);
   const analyserRef = useRef(null);
@@ -1274,6 +1317,14 @@ export function PlayerProvider({ children }) {
   // ======================================================
   const stopSc = useCallback(() => {
     scSeqRef.current += 1;
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {
+        /* ignore */
+      }
+      hlsRef.current = null;
+    }
     if (scResumeRef.current) {
       clearTimeout(scResumeRef.current);
       scResumeRef.current = null;
@@ -1296,6 +1347,44 @@ export function PlayerProvider({ children }) {
       scIframeRef.current = null;
     }
     if (scHostRef.current) scHostRef.current.innerHTML = '';
+  }, []);
+
+  const teardownHls = useCallback(() => {
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {
+        /* ignore */
+      }
+      hlsRef.current = null;
+    }
+  }, []);
+
+  // Attach hls.js (MSE) to the app's own <audio> element so EQ / visualizer / queue / MediaSession all apply.
+  const attachHls = useCallback(async (url) => {
+    try {
+      const mod = await import('hls.js');
+      const Hls = mod?.default || mod;
+      if (!Hls || !Hls.isSupported()) return false;
+      const hls = new Hls({ enableWorker: true, lowLatencyMode: false, maxBufferLength: 30, backBufferLength: 30 });
+      hlsRef.current = hls;
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (!data || !data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          try {
+            hls.recoverMediaError();
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+      hls.loadSource(url);
+      hls.attachMedia(audioRef.current);
+      return true;
+    } catch (e) {
+      console.warn('[hls] attach failed:', e?.message || e);
+      return false;
+    }
   }, []);
 
   const failSc = useCallback(() => {
@@ -1469,7 +1558,11 @@ export function PlayerProvider({ children }) {
       let src = '';
       let kind = 'catalog';
       let shouldAutoCache = false;
-      if (tr.source === 'local') {
+      if (tr.scStream && tr.scStream.url) {
+        // Full-length free stream (relayed SoundCloud HLS/progressive) in the app's own engine.
+        src = tr.scStream.url;
+        kind = 'hls';
+      } else if (tr.source === 'local') {
         src = localUrlsRef.current.get(tr.localKey) || tr.preview || '';
         kind = 'local';
         if (!src) {
@@ -1481,20 +1574,24 @@ export function PlayerProvider({ children }) {
         // Full-length SoundCloud track first (title + artist + duration match). Falls back to the
         // 30-second catalog preview when there is no match or no server.
         if (!tr.scDone && !tr.videoOnly && tr.source !== 'local' && tr.source !== 'soundcloud' && !serverlessMode()) {
-          let m = null;
+          let pb = null;
           let asked = false;
           try {
-            m = await scMatchTrack(tr);
+            pb = await getPlayback(tr);
             asked = true;
           } catch (e) {
-            if (!e?.serverNeeded) console.warn('[soundcloud] match request failed:', tr.artist, '-', tr.title, e?.message || e);
+            if (!e?.serverNeeded) console.warn('[playback] resolve failed:', tr.artist, '-', tr.title, e?.message || e);
           }
           if (seq !== audioSeqRef.current || stateRef.current.order[stateRef.current.pos] !== entryUid) return;
-          if (m && m.match && m.match.scUrl) {
-            dispatch({ type: 'ATTACH_SC', uid: entryUid, match: m.match });
+          if (pb && (pb.mode === 'hls' || pb.mode === 'progressive') && pb.playbackUrl) {
+            dispatch({ type: 'ATTACH_SC', uid: entryUid, audio: pb });
             return;
           }
-          if (asked) dispatch({ type: 'ATTACH_SC', uid: entryUid, match: null });
+          if (pb && pb.mode === 'widget' && pb.widgetUrl) {
+            dispatch({ type: 'ATTACH_SC', uid: entryUid, audio: pb });
+            return;
+          }
+          if (asked) dispatch({ type: 'ATTACH_SC', uid: entryUid, audio: null });
         }
         const pick = pickPreview(tr, st.quality);
         if (!pick.url) {
@@ -1529,6 +1626,53 @@ export function PlayerProvider({ children }) {
       srcKindRef.current = kind;
       retriedRef.current.delete(`${tr.id}|${kind}`);
       const cur = stateRef.current;
+      if (kind === 'hls') {
+        // hls.js path: feed the relayed SoundCloud HLS into the same <audio> element (own engine).
+        try {
+          if (audio.getAttribute('src')) {
+            audio.pause();
+            audio.removeAttribute('src');
+            audio.load();
+          }
+        } catch {
+          /* ignore */
+        }
+        try {
+          audio.crossOrigin = 'anonymous';
+        } catch {
+          /* ignore */
+        }
+        teardownHls();
+        const ok = await attachHls(src);
+        if (seq !== audioSeqRef.current) return;
+        if (!ok) {
+          const pick = pickPreview(tr, st.quality);
+          if (pick.url) {
+            audio.src = pick.url;
+            if (cur.isPlaying) audio.play().catch(() => {});
+          }
+          return;
+        }
+        try {
+          audio.playbackRate = Number(st.speed) || 1;
+          audio.volume = st.muted ? 0 : 1;
+        } catch {
+          /* ignore */
+        }
+        if (cur.isPlaying) {
+          fadeRef.current = 1;
+          applyVolumeRef.current();
+          const p = audio.play();
+          tryAttachGraph();
+          if (p && p.catch) {
+            p.catch((err) => {
+              if (err && err.name === 'NotAllowedError') dispatch({ type: 'SET_PLAYING', value: false });
+            });
+          }
+        }
+        return;
+      }
+      teardownHls();
       const isSameSrc = audio.src === src || audio.currentSrc === src;
       if (!isSameSrc) {
         // Direct cross-origin previews (single-file build) have no CORS headers, so no crossOrigin attribute there.
@@ -2835,12 +2979,88 @@ export function PlayerProvider({ children }) {
     state.mode === 'audio' &&
     currentTrack.source !== 'local' &&
     currentTrack.source !== 'soundcloud' &&
+    !currentTrack.scStream &&
     !currentTrack.videoOnly &&
     state.duration > 0 &&
     state.duration <= 31.5
   );
   const jumpTo = useCallback((pos) => {
     dispatch({ type: 'JUMP', pos });
+  }, []);
+
+  // ---- MediaSession (web lock screen) + Android bridge (window.__catNow / window.__catMediaAction) ----
+  const metaTitle = currentTrack ? currentTrack.scTitle || currentTrack.title || '' : '';
+  const metaArtist = currentTrack ? currentTrack.scArtist || currentTrack.artist || '' : '';
+  const metaArt = currentTrack ? currentTrack.scArtwork || currentTrack.artwork || '' : '';
+  useEffect(() => {
+    try {
+      if ('mediaSession' in navigator && currentTrack) {
+        try {
+          navigator.mediaSession.metadata = new window.MediaMetadata({
+            title: metaTitle,
+            artist: metaArtist,
+            album: currentTrack.album || '',
+            artwork: metaArt ? [{ src: metaArt, sizes: '512x512', type: 'image/jpeg' }] : [],
+          });
+        } catch {
+          /* ignore */
+        }
+        navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
+        const set = (action, fn) => {
+          try {
+            navigator.mediaSession.setActionHandler(action, fn);
+          } catch {
+            /* ignore */
+          }
+        };
+        set('play', () => dispatch({ type: 'SET_PLAYING', value: true }));
+        set('pause', () => dispatch({ type: 'SET_PLAYING', value: false }));
+        set('previoustrack', () => dispatch({ type: 'PREV' }));
+        set('nexttrack', () => dispatch({ type: 'NEXT', user: true }));
+        set('seekto', (d) => {
+          if (d && typeof d.seekTime === 'number') seekRef.current(d.seekTime);
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [currentTrack, state.isPlaying, metaTitle, metaArtist, metaArt]);
+
+  useEffect(() => {
+    window.__catNow = () => {
+      const s = stateRef.current;
+      const tr = trackOf(s) || {};
+      return JSON.stringify({
+        p: !!s.isPlaying,
+        t: tr.scTitle || tr.title || '',
+        a: tr.scArtist || tr.artist || '',
+        al: tr.album || '',
+        art: tr.scArtwork || tr.artwork || '',
+        d: Math.round(s.duration || 0),
+        pos: Math.round(s.currentTime || 0),
+        mode: s.mode || 'audio',
+      });
+    };
+    window.__catMediaAction = (act) => {
+      try {
+        if (act === 'toggle') dispatch({ type: 'SET_PLAYING', value: !stateRef.current.isPlaying });
+        else if (act === 'play') dispatch({ type: 'SET_PLAYING', value: true });
+        else if (act === 'pause') dispatch({ type: 'SET_PLAYING', value: false });
+        else if (act === 'next') dispatch({ type: 'NEXT', user: true });
+        else if (act === 'prev') dispatch({ type: 'PREV' });
+      } catch {
+        /* ignore */
+      }
+      return true;
+    };
+    return () => {
+      try {
+        delete window.__catNow;
+        delete window.__catMediaAction;
+      } catch {
+        /* ignore */
+      }
+    };
   }, []);
 
   const value = useMemo(
@@ -2901,6 +3121,8 @@ export function PlayerProvider({ children }) {
       openPlaylist,
       openCollection,
       openArtist,
+      openAlbum,
+      albumId,
       playList: playListFinal,
       playTrack,
       playNext,
@@ -3039,11 +3261,27 @@ export function PlayerProvider({ children }) {
       navigate,
       openPlaylist,
       openCollection,
+      openArtist,
+      openAlbum,
     ]
   );
 
   // keep the refs used by the alarm/radio after the callbacks exist
   playListRef.current = playListFinal;
+  seekRef.current = seek;
+
+  // Keep play/pause state in sync with what the audio engine is really doing (fixes the big button
+  // showing "play" while the track is already playing, e.g. after auto-resolve to a full stream).
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return undefined;
+    const onPlay = () => {
+      const s = stateRef.current;
+      if (s.mode === 'audio' && !s.isPlaying) dispatch({ type: 'SET_PLAYING', value: true });
+    };
+    audio.addEventListener('play', onPlay);
+    return () => audio.removeEventListener('play', onPlay);
+  }, []);
 
   return (
     <PlayerContext.Provider value={value}>

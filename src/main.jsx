@@ -10,6 +10,7 @@ import '@fontsource/vazirmatn/500.css';
 import '@fontsource/vazirmatn/700.css';
 import '@fontsource/vazirmatn/900.css';
 import './styles.css';
+import './styles-v103.css';
 import App from './App.jsx';
 import { PlayerProvider } from './lib/store.jsx';
 import { applyTheme } from './lib/themes.js';
