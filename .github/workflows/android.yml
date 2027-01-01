@@ -77,19 +77,18 @@ jobs:
         with:
           name: Cat Music ${{ github.ref_name }} (Android APK)
           body: |
-            Cat Music 1.0.2 for Android: a thin WebView shell that opens the bundled single-file player, fully usable offline.
+            Cat Music 1.0.3 for Android: a thin WebView shell around the bundled single-file player, fully usable offline.
 
-            What is new in 1.0.2:
-            - Search results only show real matches; "See all" shows the full list and "more from SoundCloud" adds full tracks.
-            - Tapping an artist name opens an artist page with the full track list of that artist.
-            - The mini player stays fixed above the tab bar on every screen and never scrolls away.
-            - Shuffle and the new "Remixes" sheet for the current track and from every track menu.
-            - Gear button in the Home and Library headers, the top bar and the mobile tab bar; Settings has its four tabs and every toggle works.
-            - Smoother motion: cover art expands into Now Playing, animated equalizer on the playing row, like pop, page transitions, skeletons.
-            - Full-length tracks from SoundCloud when a Cat Music server is set in Settings (SoundCloud's public API has no browser CORS, so it needs the server); otherwise the 30-second preview plays with its badge.
-            - Signed with one fixed release key, so 1.0.2 installs over 1.0.1 as an update.
+            What is new in 1.0.3:
+            - Search rebuilt with tabs All / Songs / Artists / Albums / Playlists (separate entity types with stable artist/album IDs).
+            - New Artist profile (bio when available, popular tracks, albums, singles, collaborations) and Album details (cover, type, release date, + / download / shuffle / play, track list).
+            - Full songs in the app's own audio engine: free (non-DRM) SoundCloud HLS streams are relayed by a Cat Music server and played with hls.js, so EQ, visualizer, queue, mini player and progress all apply. DRM-only label uploads play full length through SoundCloud's own widget (no DRM bypass). Otherwise the 30-second preview plays with its badge.
+            - Fixed player bugs: Now Playing header shows the track's own context (album / Now Playing); progress bar and times are in the right order (elapsed left, total right); the play/pause button stays in sync; the follow button was removed from Now Playing.
+            - Real Android MediaSession: lock screen and notification show the right title, artist and cover art, with working previous / play-pause / next buttons.
+            - Spotify-iOS style redesign: splash, "Welcome back" login, Home (greeting, Discover Weekly card, Recently played, Browse all), Search tiles, Your Library rows, Now Playing, Lyrics, Queue, Settings list rows.
+            - Signed with the same fixed release key, so 1.0.3 installs over 1.0.2 as an update.
 
-            App name "Cat Music", cat launcher icon, background playback with a simple notification, local file picker, back button support. minSdk 24 (Android 7.0+), targetSdk 35.
+            App name "Cat Music", cat launcher icon, background playback, local file picker, back button support. minSdk 24 (Android 7.0+), targetSdk 35. Full-length audio needs a Cat Music server address (Settings -> About -> Server address); without one the app searches iTunes directly and plays 30-second previews. A server address can also be baked in at build time with the server_url input.
 
             How to install:
             1. Open this release page on your phone and download the `.apk` file below.
