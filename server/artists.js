@@ -1,31 +1,39 @@
-// Artist catalog: independent artist entities with stable IDs, discography, popular tracks,
-// albums, singles and collaborations.
-import { cleanText, normKey, dedupeTracks } from './catalog.js';
+// Artist catalog: independent artist entities with stable IDs, full discography, popular tracks,
+// albums, singles and collaborations. Built from the merged catalog: bundled seed catalog (both
+// scripts) + iTunes + Deezer + SoundCloud, for the typed name and its known alternate-script name.
+import { normKey, dedupeTracks } from './catalog.js';
 import { sameArtist } from './artist.js';
 import * as itunes from './providers/itunes.js';
 import * as deezer from './providers/deezer.js';
+import { scSearch } from './providers/soundcloud.js';
 import { getEntity, saveEntity } from './catalogStore.js';
+import { findSeedArtist, seedArtistProfile, aliasNames, normText, isPersian } from './seedCatalog.js';
 
 const cache = new Map();
 const TTL = 6 * 60 * 60 * 1000;
 const ID_RE = /^(it|dz):artist:(\d+)$/;
 
-function bestByName(list, name) {
-  const target = cleanText(name);
+/** Best provider artist for one of the candidate names; every word of the name must be present. */
+function bestByName(list, candidates) {
   let best = null;
   for (const a of list || []) {
-    const n = cleanText(a.name);
+    const n = normText(a.name);
     if (!n) continue;
-    // Every word of the requested name must appear as a whole word in the candidate name
-    // (so text like "Artist B" never matches an unrelated artist whose name starts with "artist b").
-    const tt = target.split(' ').filter(Boolean);
     const nt = n.split(' ').filter(Boolean);
-    if (tt.length && !tt.every((t) => nt.some((w) => w === t || (t.length >= 4 && w.startsWith(t))))) continue;
-    let sc = 0;
-    if (n === target) sc += 6;
-    else if (n.startsWith(target) || target.startsWith(n)) sc += 3;
-    else if (n.includes(target) || target.includes(n)) sc += 2;
-    else sc += 1;
+    let sc = -1;
+    for (const c of candidates) {
+      const target = normText(c);
+      const tt = target.split(' ').filter(Boolean);
+      if (!tt.length) continue;
+      if (!tt.every((t) => nt.some((w) => w === t || (t.length >= 4 && w.startsWith(t))))) continue;
+      let s = 0;
+      if (n === target) s += 6;
+      else if (n.startsWith(target) || target.startsWith(n)) s += 3;
+      else if (n.includes(target) || target.includes(n)) s += 2;
+      else s += 1;
+      if (s > sc) sc = s;
+    }
+    if (sc < 0) continue;
     sc += Math.min(2, Math.log10(Math.max(10, a.fans || 1)) / 3);
     if (!best || sc > best.sc) best = { sc, a };
   }
@@ -34,7 +42,7 @@ function bestByName(list, name) {
 
 async function biography(name) {
   try {
-    const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name.replace(/\s+/g, '_'))}?redirect=true`, {
+    const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(String(name || '').replace(/\s+/g, '_'))}?redirect=true`, {
       headers: { 'User-Agent': 'CatMusic/1.0 (music catalog)' },
       signal: AbortSignal.timeout(5000),
     });
@@ -53,8 +61,8 @@ async function biography(name) {
 async function altName(name) {
   const src = String(name || '').trim();
   if (!src) return '';
-  const isFa = /[\u0600-\u06FF]/.test(src);
-  const pairs = isFa ? [['fa', 'en']] : [['en', 'fa']];
+  const fa = isPersian(src);
+  const pairs = fa ? [['fa', 'en']] : [['en', 'fa']];
   for (const [from, to] of pairs) {
     try {
       const api = `https://${from}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(src)}&prop=langlinks&lllang=${to}&redirects=1&format=json`;
@@ -68,8 +76,7 @@ async function altName(name) {
       for (const p of Object.values(pages)) {
         const ll = p?.langlinks?.[0]?.title || p?.langlinks?.[0]?.['*'];
         if (!ll) continue;
-        const otherFa = /[\u0600-\u06FF]/.test(ll);
-        if (otherFa !== isFa) return String(ll).trim();
+        if (isPersian(ll) !== fa) return String(ll).trim();
       }
     } catch {
       /* try the next direction */
@@ -78,109 +85,183 @@ async function altName(name) {
   return '';
 }
 
-/** Locate the artist entity by stable ID or by name. Never creates an artist from arbitrary text: the name must match a real provider artist. */
+async function providerIdsFor(names) {
+  const dzList = await Promise.all(names.map((n) => deezer.searchArtists(n, 6).catch(() => [])));
+  const itList = await Promise.all(names.map((n) => itunes.searchArtists(n, 6).catch(() => [])));
+  const dz = bestByName(dzList.flat(), names);
+  const it = bestByName(itList.flat(), names);
+  const ids = {};
+  if (dz) ids.deezer = String(dz.id).replace(/^dz:artist:/, '');
+  if (it) ids.itunes = String(it.id).replace(/^it:artist:/, '');
+  return { dz, it, ids };
+}
+
+/** Locate the artist entity by stable ID, seed id, or name/alias. Never invents an artist from arbitrary text. */
 export async function findArtist(q) {
   const query = String(q || '').trim().slice(0, 120);
   if (!query) return null;
+  const seedA = findSeedArtist(query);
+  const names = aliasNames(query);
   const idMatch = query.match(ID_RE);
   if (idMatch) {
     const [, src, id] = idMatch;
     const saved = await getEntity(query);
-    if (saved) return saved;
     const info = src === 'dz' ? await deezer.artistInfo(id) : await itunes.artistInfo(id);
-    if (!info) return null;
-    return { ...info, ids: src === 'dz' ? { deezer: id } : { itunes: id } };
+    if (!info && !saved) return null;
+    const name = info?.name || saved?.name || query;
+    const seedByName = findSeedArtist(name);
+    const ids = src === 'dz' ? { deezer: id } : { itunes: id };
+    if (seedByName) {
+      if (src === 'dz' && !ids.itunes) ids.itunes = seedByName.ids?.itunes;
+      if (src === 'itunes' && !ids.deezer) ids.deezer = seedByName.ids?.deezer;
+      return { id: seedByName.id, seedId: seedByName.id, name: seedByName.name, nameFa: seedByName.nameFa || '', artwork: info?.artwork || '', genre: info?.genre || seedByName.genre || '', source: 'seed', ids };
+    }
+    return { ...info, id: info?.id || query, name, nameFa: '', ids };
   }
-  const [dzList, itList] = await Promise.allSettled([deezer.searchArtists(query, 8), itunes.searchArtists(query, 8)]);
-  // The requested name itself must match a real provider artist (no artist is invented from arbitrary text).
-  const dz = dzList.status === 'fulfilled' ? bestByName(dzList.value, query) : null;
-  const it = itList.status === 'fulfilled' ? bestByName(itList.value, query) : null;
-  if (!dz && !it) return null;
-  const displayName = dz?.name || it?.name || query;
-  const ids = {};
-  if (dz) ids.deezer = String(dz.id).replace(/^dz:artist:/, '');
-  if (it) ids.itunes = String(it.id).replace(/^it:artist:/, '');
+  const { dz, it, ids } = await providerIdsFor(names);
+  if (!seedA && !dz && !it) return null;
   return {
-    id: dz?.id || it.id,
-    kind: 'artist',
-    name: displayName,
-    artwork: dz?.artwork || it?.artwork || '',
-    genre: it?.genre || '',
-    source: dz ? 'deezer' : 'itunes',
+    id: seedA?.id || dz?.id || it.id,
+    seedId: seedA?.id || null,
+    name: seedA?.name || dz?.name || it?.name || query,
+    nameFa: seedA?.nameFa || '',
+    aliases: names,
+    artwork: dz?.artwork || it?.artwork || seedA?.artwork || '',
+    genre: seedA?.genre || it?.genre || '',
+    source: seedA ? 'seed' : dz ? 'deezer' : 'itunes',
     ids,
   };
 }
 
-/** Full artist profile: entity, biography, popular tracks, albums, singles, collaborations. */
+async function discographyFor(artist) {
+  const ids = artist.ids || {};
+  let { dz, it, ids: fullIds } = { dz: null, it: null, ids };
+  if (!ids.deezer || !ids.itunes) {
+    const probeNames = [artist.name];
+    if (artist.nameFa) probeNames.push(artist.nameFa);
+    const res = await providerIdsFor(probeNames).catch(() => ({ dz: null, it: null, ids: {} }));
+    fullIds = { ...res.ids, ...ids };
+    // The artist name may be Persian (from the seed catalog); also try the Wikipedia English name.
+    if ((!fullIds.deezer || !fullIds.itunes) && artist.nameFa) {
+      const en = await altName(artist.nameFa).catch(() => '');
+      if (en) {
+        const res2 = await providerIdsFor([en]).catch(() => ({ ids: {} }));
+        fullIds = { ...res2.ids, ...fullIds };
+      }
+    }
+  }
+  return fullIds;
+}
+
+/** Full artist profile: entity, biography, popular tracks, albums, singles, collaborations (cached). */
 export async function getArtistProfile(q) {
-  const key = String(q || '').trim().toLowerCase();
+  const rawQ = String(q || '').trim().slice(0, 120);
+  const key = rawQ.toLowerCase();
   if (!key) return null;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL) return hit.data;
 
-  let artist = await findArtist(q);
-  if (!artist) return null;
-  // If we found one provider only, try to cross-link the other one by name for richer data.
-  if (!artist.ids?.deezer || !artist.ids?.itunes) {
-    const [dzList, itList] = await Promise.allSettled([deezer.searchArtists(artist.name, 5), itunes.searchArtists(artist.name, 5)]);
-    if (!artist.ids?.deezer && dzList.status === 'fulfilled') {
-      const dz = bestByName(dzList.value, artist.name);
-      if (dz) artist = { ...artist, ids: { ...artist.ids, deezer: String(dz.id).replace(/^dz:artist:/, '') }, artwork: artist.artwork || dz.artwork };
-    }
-    if (!artist.ids?.itunes && itList.status === 'fulfilled') {
-      const it = bestByName(itList.value, artist.name);
-      if (it) artist = { ...artist, ids: { ...artist.ids, itunes: String(it.id).replace(/^it:artist:/, '') }, artwork: artist.artwork || it.artwork };
+  // Cached profile stored on disk / Postgres: second open is instant even after a server restart.
+  const storedKey = `profile:${key}`;
+  const seedA = findSeedArtist(rawQ);
+  if (!seedA) {
+    const saved = await getEntity(storedKey).catch(() => null);
+    if (saved && saved.id) {
+      cache.set(key, { at: Date.now(), data: saved });
+      return saved;
     }
   }
 
-  const [dzTop, itTracks, dzAlbums, itAlbums, bio, nameAlt] = await Promise.all([
-    artist.ids?.deezer ? deezer.artistTop(artist.ids.deezer, 100) : Promise.resolve([]),
-    artist.ids?.itunes ? itunes.artistTracks(artist.ids.itunes, 200) : Promise.resolve([]),
-    artist.ids?.deezer ? deezer.artistAlbums(artist.ids.deezer) : Promise.resolve([]),
-    artist.ids?.itunes ? itunes.artistAlbums(artist.ids.itunes) : Promise.resolve([]),
-    getEntity(`${artist.id}:bio`).catch(() => null).then((saved) => saved?.text ? saved : biography(artist.name)),
-    altName(artist.name),
+  const artist = await findArtist(rawQ);
+  if (!artist) return null;
+  const names = [...new Set([rawQ, artist.name, artist.nameFa, ...(artist.aliases || [])].filter(Boolean))];
+  const latin = artist.name || names.find((n) => !isPersian(n)) || rawQ;
+  const faName = artist.nameFa || names.find((n) => isPersian(n)) || '';
+  const ids = await discographyFor(artist);
+
+  const [dzTop, itTracks, scTracks, dzAlbums, itAlbums, bio, wikiAlt] = await Promise.all([
+    ids.deezer ? deezer.artistTop(ids.deezer, 100) : Promise.resolve([]),
+    ids.itunes ? itunes.artistTracks(ids.itunes, 200) : Promise.resolve([]),
+    scSearch(latin, 10).catch(() => []),
+    ids.deezer ? deezer.artistAlbums(ids.deezer) : Promise.resolve([]),
+    ids.itunes ? itunes.artistAlbums(ids.itunes) : Promise.resolve([]),
+    getEntity(`${artist.id}:bio`).catch(() => null).then((saved) => saved?.text ? saved : biography(latin)),
+    faName ? Promise.resolve('') : altName(latin),
   ]);
 
-  const allTracks = dedupeTracks([...dzTop, ...itTracks]).filter((t) => sameArtist(t.artist, artist.name));
-  const popular = allTracks.slice(0, 10);
-  const collaborations = allTracks.filter((t) => /(feat\.?|ft\.?|featuring|&|,| with | x | vs\.?)/i.test(t.artist) && sameArtist(t.artist, artist.name)).slice(0, 20);
+  const isKnown = (t) => {
+    if (!t || !t.artist) return false;
+    return names.some((n) => sameArtist(t.artist, n)) || sameArtist(t.artist, latin);
+  };
 
-  // Merge albums from Deezer and iTunes (dedupe by title, keep the entry with more info).
-  const seen = new Map();
+  // ---- seed catalog tracks/albums first (they carry both scripts and work without any relay) ----
+  const sp = seedA ? seedArtistProfile(seedA) : null;
+  const mergedTracks = [];
+  const seenTrackIds = new Set();
+  const seenTrackKeys = new Set();
+  const addTrack = (t) => {
+    if (!t || !t.title || seenTrackIds.has(t.id)) return;
+    const k = normKey(t.playTitle || t.title, t.playArtist || t.artist);
+    if (seenTrackKeys.has(k)) return;
+    seenTrackIds.add(t.id);
+    seenTrackKeys.add(k);
+    mergedTracks.push(t);
+  };
+  for (const t of sp?.tracks || []) addTrack(t);
+  for (const t of dedupeTracks([...dzTop, ...itTracks, ...(Array.isArray(scTracks) ? scTracks : [])])) {
+    if (isKnown(t)) addTrack(t);
+  }
+
+  // ---- albums: seed discography first, then provider albums (dedupe by normalized title) ----
+  const seenAlbumKeys = new Set();
+  const albumsAll = [];
+  const addAlbum = (al) => {
+    if (!al || !al.title) return;
+    const k = normKey(al.title);
+    if (seenAlbumKeys.has(k)) return;
+    seenAlbumKeys.add(k);
+    albumsAll.push(al);
+  };
+  for (const al of [...(sp?.albums || []), ...(sp?.singles || [])]) addAlbum(al);
   for (const al of [...dzAlbums, ...itAlbums]) {
     if (!al) continue;
-    if (al.artist && !sameArtist(al.artist, artist.name) && cleanText(al.artist) !== cleanText(artist.name)) {
-      // Deezer/iTunes sometimes list featured albums; keep only when artist line starts with our artist.
-      if (!cleanText(al.artist).startsWith(cleanText(artist.name))) continue;
-    }
-    const k = normKey(al.title);
-    const prev = seen.get(k);
-    if (!prev || (al.source === 'deezer' && !prev.source?.includes('deezer'))) seen.set(k, al);
+    if (al.artist && !isKnown(al)) continue;
+    addAlbum(al);
   }
-  const albumsAll = [...seen.values()].sort((a, b) => String(b.releaseDate || '').localeCompare(String(a.releaseDate || '')));
+  albumsAll.sort((a, b) => String(b.releaseDate || '').localeCompare(String(a.releaseDate || '')));
   const singles = albumsAll.filter((al) => al.type === 'single');
   const albums = albumsAll.filter((al) => al.type !== 'single');
+
+  const providerName = latin;
+  const displayName = faName || (seedA && seedA.nameFa) || providerName || rawQ;
+  const displayAlt = faName || seedA?.nameFa ? providerName : wikiAlt && wikiAlt.toLowerCase() !== displayName.toLowerCase() ? wikiAlt : '';
+  const finalAlt = displayAlt && displayAlt.toLowerCase() !== displayName.toLowerCase() ? displayAlt : '';
+
+  const collaborations = mergedTracks.filter((t) => /(feat\.?|ft\.?|featuring|&|,| with | x | vs\.?)/i.test(t.artist || '') && isKnown(t) && !String(t.id).startsWith('seed:')).slice(0, 20);
+  const popular = [...(sp?.popular || []), ...mergedTracks.filter((t) => !String(t.id).startsWith('seed:'))].slice(0, 10);
 
   const data = {
     id: artist.id,
     kind: 'artist',
-    name: artist.name,
-    nameAlt: nameAlt && nameAlt.toLowerCase() !== String(artist.name).toLowerCase() ? nameAlt : '',
-    artwork: artist.artwork || popular.find((t) => t.artwork)?.artwork || '',
-    genre: artist.genre || '',
+    name: displayName,
+    nameAlt: finalAlt,
+    nameFa: faName || seedA?.nameFa || '',
+    nameEn: providerName,
+    artwork: artist.artwork || mergedTracks.find((t) => t.artwork)?.artwork || sp?.artwork || '',
+    genre: artist.genre || sp?.genre || '',
     biography: bio || null,
     source: artist.source || 'catalog',
-    ids: artist.ids || {},
+    ids,
     popular,
-    tracks: allTracks.slice(0, 120),
-    albums: albums.slice(0, 40),
-    singles: singles.slice(0, 40),
+    tracks: mergedTracks.slice(0, 160),
+    albums: albums.slice(0, 60),
+    singles: singles.slice(0, 60),
     collaborations,
   };
   cache.set(key, { at: Date.now(), data });
   if (cache.size > 300) cache.delete(cache.keys().next().value);
-  saveEntity(artist.id, 'artist', { id: data.id, name: data.name, artwork: data.artwork, genre: data.genre, biography: data.biography, source: data.source }).catch(() => {});
+  saveEntity(artist.id, 'artist', { id: data.id, name: data.name, nameAlt: data.nameAlt, artwork: data.artwork, genre: data.genre, biography: data.biography, source: data.source, ids: data.ids }).catch(() => {});
+  saveEntity(storedKey, 'profile', data).catch(() => {});
   if (bio) saveEntity(`${artist.id}:bio`, 'bio', bio).catch(() => {});
   return data;
 }

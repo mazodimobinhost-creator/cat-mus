@@ -2,6 +2,7 @@
 // In the single-file build (__CAT_SINGLE__) calls need a configured server base URL;
 // without one we run in "no-server" mode and fall back to the public iTunes Search API.
 import { cleanText, normKey } from './utils.js';
+import { seedSearch, findSeedArtist, seedArtistProfile, findSeedAlbum, aliasNames, normText, tokenMatch } from './seed.js';
 
 const API_LS = 'catmusic.apiBase.v1';
 const RELAY_LS = 'catmusic.relayBase.v1';
@@ -127,6 +128,51 @@ async function json(url, opts, relay = false) {
 
 const post = (url, body, relay = false) => json(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }, relay);
 
+// ---------- small localStorage cache (instant repeat opens) ----------
+const CACHE_PREFIX = 'catmusic.cache.v3:';
+function cacheGet(key, ttl) {
+  try {
+    const raw = localStorage.getItem(CACHE_PREFIX + key);
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o || typeof o.at !== 'number' || Date.now() - o.at > ttl) return null;
+    return o.v;
+  } catch {
+    return null;
+  }
+}
+function cacheSet(key, value) {
+  try {
+    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ at: Date.now(), v: value }));
+    // keep the cache small: drop old keys when there are too many
+    if (localStorage.length > 220) {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(CACHE_PREFIX)) keys.push(k);
+      }
+      if (keys.length > 120) keys.slice(0, keys.length - 100).forEach((k) => localStorage.removeItem(k));
+    }
+  } catch {
+    /* quota / private mode */
+  }
+  return value;
+}
+
+/** True when `text` contains every word of at least one candidate name (typed or alias). */
+function matchesNames(text, names) {
+  const hay = normText(text);
+  if (!hay) return false;
+  return names.some((n) => {
+    const words = normText(n).split(' ').filter(Boolean);
+    return words.length > 0 && words.every((w) => hay.includes(w));
+  });
+}
+function isExactName(text, names) {
+  const t = normText(text);
+  return names.some((n) => normText(n) === t);
+}
+
 // ---------- direct iTunes fallback (works from a plain file, CORS-enabled) ----------
 const ITUNES = 'https://itunes.apple.com';
 
@@ -230,10 +276,13 @@ function sameArtist(a, b) {
 async function itunesArtist(name) {
   const s = await fetch(`${ITUNES}/search?term=${encodeURIComponent(name)}&media=music&entity=musicArtist&limit=6&country=us`);
   const found = await s.json();
-  const target = cleanText(name);
   const artists = (found?.results || []).filter((a) => {
-    const an = cleanText(a.artistName);
-    return an === target || an.includes(target) || target.includes(an);
+    const an = normText(a.artistName);
+    const words = normText(name).split(' ').filter(Boolean);
+    if (!an || !words.length) return false;
+    const aw = an.split(' ').filter(Boolean);
+    // every word of the requested name must be a word in the candidate name (no unrelated artists)
+    return words.every((w) => aw.some((x) => x === w || (w.length >= 4 && x.startsWith(w))));
   });
   if (!artists.length) return { name, artwork: '', tracks: [] };
   const a = artists[0];
@@ -268,7 +317,7 @@ function absolutePlayback(a) {
 /** Resolve the best audio asset for a catalog track (full own-engine stream / SoundCloud widget / 30s preview). */
 export function getPlayback(track) {
   if (serverlessMode()) return Promise.resolve(null);
-  const u = `/api/playback?title=${encodeURIComponent(track?.title || '')}&artist=${encodeURIComponent(track?.artist || '')}&duration=${encodeURIComponent(Math.round(Number(track?.duration) || 0))}`;
+  const u = `/api/playback?title=${encodeURIComponent(track?.playTitle || track?.title || '')}&artist=${encodeURIComponent(track?.playArtist || track?.artist || '')}&duration=${encodeURIComponent(Math.round(Number(track?.duration) || 0))}`;
   return json(u, undefined, true).then(absolutePlayback).catch((e) => {
     if (e?.serverNeeded) return null;
     throw e;
@@ -276,50 +325,125 @@ export function getPlayback(track) {
 }
 
 async function serverlessEntities(q, signal) {
-  const [tr, ar, al] = await Promise.all([
-    itunesSearch(q, 40, signal).catch(() => []),
-    fetch(`${ITUNES}/search?term=${encodeURIComponent(q)}&media=music&entity=musicArtist&limit=12&country=us`, { signal })
-      .then((r) => r.json())
-      .then((d) => (d?.results || []).map((a) => ({ id: `it:artist:${a.artistId}`, kind: 'artist', name: a.artistName || '', artwork: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb'), genre: a.primaryGenreName || '', source: 'itunes' })))
-      .catch(() => []),
-    fetch(`${ITUNES}/search?term=${encodeURIComponent(q)}&media=music&entity=album&limit=12&country=us`, { signal })
-      .then((r) => r.json())
-      .then((d) =>
-        (d?.results || []).map((a) => ({
-          id: `it:album:${a.collectionId}`,
-          kind: 'album',
-          title: a.collectionName || '',
-          artist: a.artistName || '',
-          artwork: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
-          releaseDate: a.releaseDate || null,
-          trackCount: a.trackCount || 0,
-          type: a.trackCount && a.trackCount <= 3 ? 'single' : 'album',
-          source: 'itunes',
-        }))
-      )
-      .catch(() => []),
-  ]);
-  const tokens = cleanText(q).split(' ').filter(Boolean);
-  const match = (s) => { const h = cleanText(s); return tokens.every((x) => h.includes(x)); };
+  // Bundled seed catalog works in both scripts with no network at all.
+  const names = aliasNames(q);
+  const seed = seedSearch(q, { limit: 40 });
+  const seedTracks = [...seed.tracks];
+  const seedArtists = [...seed.artists];
+  const seedAlbums = [...seed.albums];
+  const jobs = names.map((n) =>
+    Promise.allSettled([
+      itunesSearch(n, 30, signal),
+      fetch(`${ITUNES}/search?term=${encodeURIComponent(n)}&media=music&entity=musicArtist&limit=12&country=us`, { signal })
+        .then((r) => r.json())
+        .then((d) => (d?.results || []).map((a) => ({ id: `it:artist:${a.artistId}`, kind: 'artist', name: a.artistName || '', artwork: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb'), genre: a.primaryGenreName || '', source: 'itunes' })))
+        .catch(() => []),
+      fetch(`${ITUNES}/search?term=${encodeURIComponent(n)}&media=music&entity=album&limit=12&country=us`, { signal })
+        .then((r) => r.json())
+        .then((d) =>
+          (d?.results || []).map((a) => ({
+            id: `it:album:${a.collectionId}`,
+            kind: 'album',
+            title: a.collectionName || '',
+            artist: a.artistName || '',
+            artwork: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
+            releaseDate: a.releaseDate || null,
+            trackCount: a.trackCount || 0,
+            type: a.trackCount && a.trackCount <= 3 ? 'single' : 'album',
+            source: 'itunes',
+          }))
+        )
+        .catch(() => []),
+    ])
+  );
+  const results = await Promise.all(jobs);
+  const tr = [];
+  const ar = [];
+  const al = [];
+  for (const group of results) {
+    if (group[0].status === 'fulfilled') tr.push(...group[0].value);
+    if (group[1].status === 'fulfilled') ar.push(...group[1].value);
+    if (group[2].status === 'fulfilled') al.push(...group[2].value);
+  }
+  // Artists: only real name matches, merged and de-duplicated.
+  const artistsMap = new Map();
+  for (const a of seedArtists) artistsMap.set(normText(a.name), { ...a, rank: isExactName(a.name, names) || isExactName(a.nameAlt, names) ? 0 : 1 });
+  for (const a of ar) {
+    // Only artists whose name really is the searched name (typed or alias): no unrelated look-alikes.
+    if (!a.name || !isExactName(a.name, names)) continue;
+    const k = normText(a.name);
+    const prev = artistsMap.get(k);
+    if (prev) {
+      prev.ids = { ...(prev.ids || {}), itunes: String(a.id).split(':').pop() };
+      if (!prev.artwork && a.artwork) prev.artwork = a.artwork;
+    } else {
+      artistsMap.set(k, { ...a, nameAlt: '', ids: { itunes: String(a.id).split(':').pop() }, rank: isExactName(a.name, names) ? 0 : 1 });
+    }
+  }
+  const artists = [...artistsMap.values()].sort((x, y) => x.rank - y.rank).slice(0, 12);
+
+  // Albums: merge by title+artist.
+  const albumsMap = new Map();
+  for (const a of seedAlbums) albumsMap.set(normKey(a.title), { ...a, rank: isExactName(a.title, names) ? 0 : 1 });
+  for (const a of al) {
+    if (!a.title) continue;
+    const byArtist = artists.some((x) => tokenMatch(x.name, a.artist || '') || (x.nameAlt && tokenMatch(x.nameAlt, a.artist || '')) || tokenMatch(a.artist || '', x.name) || (x.nameAlt && tokenMatch(a.artist || '', x.nameAlt)));
+    const byTitle = names.some((c) => tokenMatch(c, a.title));
+    if (!byArtist && !byTitle) continue;
+    const k = normKey(a.title);
+    if (!albumsMap.has(k)) albumsMap.set(k, { ...a, rank: isExactName(a.title, names) ? 0 : 1 });
+  }
+  const albums = [...albumsMap.values()].sort((x, y) => x.rank - y.rank).slice(0, 16);
+
+  // Tracks: seed first, then iTunes matches; strict match; dedupe by id and title+artist.
+  const artistNames = new Set(artists.flatMap((a) => [a.name, a.nameAlt].filter(Boolean)));
+  const seenIds = new Set();
+  const seenKeys = new Set();
+  const tracks = [];
+  const add = (t, rank) => {
+    if (!t || !t.title || seenIds.has(t.id)) return;
+    const k = normKey(t.title, t.artist);
+    if (seenKeys.has(k)) return;
+    seenIds.add(t.id);
+    seenKeys.add(k);
+    tracks.push({ ...t, albumId: t.albumId || (t.itunesId ? `it:album:${t.itunesId}` : null), _rank: rank });
+  };
+  for (const t of seedTracks) {
+    const byArtist = [...artistNames].some((n) => tokenMatch(n, t.artist || '') || tokenMatch(t.artist || '', n));
+    add(t, byArtist || isExactName(t.title, names) ? 0 : 1);
+  }
+  for (const t of tr) {
+    const byArtist = [...artistNames].some((n) => tokenMatch(n, t.artist || '') || tokenMatch(t.artist || '', n));
+    const byTitle = names.some((c) => tokenMatch(c, t.title));
+    if (!byArtist && !byTitle) continue;
+    add(t, byArtist || isExactName(t.title, names) ? 0 : 1);
+  }
+  tracks.sort((x, y) => x._rank - y._rank);
   return {
     query: q,
-    tracks: filterMatches(tr, q).map((t) => ({ ...t, albumId: t.itunesId ? `it:album:${t.itunesId}` : null })),
-    artists: ar.filter((a) => match(a.name)),
-    albums: al.filter((a) => match(a.title) || match(a.artist)),
+    aliases: names,
+    tracks: tracks.slice(0, 60).map(({ _rank, ...t }) => t),
+    artists,
+    albums,
     playlists: [],
   };
 }
 
-/** Categorized search: tracks, artists, albums, playlists. */
+/** Categorized search: tracks, artists, albums, playlists (cached for instant repeat opens). */
 export function searchEntities(q, signal) {
-  if (serverlessMode()) return serverlessEntities(q, signal);
-  return json(`/api/search/entities?q=${encodeURIComponent(q)}`, { signal });
+  const key = `search:${normText(q)}`;
+  const cached = cacheGet(key, 15 * 60 * 1000);
+  if (cached) return Promise.resolve(cached);
+  if (serverlessMode()) return serverlessEntities(q, signal).then((d) => cacheSet(key, d));
+  return json(`/api/search/entities?q=${encodeURIComponent(q)}`, { signal }).then((d) => cacheSet(key, d));
 }
 
 async function serverlessArtistProfile(idOrName) {
-  const rawId = String(idOrName || '');
+  const rawId = String(idOrName || '').trim();
   const m = rawId.match(/^it:artist:(\d+)$/);
-  let d;
+  const seedA = !m ? findSeedArtist(rawId) : null;
+  const seedProf = seedA ? seedArtistProfile(seedA) : null;
+  let d = null;
   if (m) {
     const [infoR, lookR] = await Promise.all([
       fetch(`${ITUNES}/lookup?id=${m[1]}&country=us`).then((r) => r.json()).catch(() => null),
@@ -336,27 +460,49 @@ async function serverlessArtistProfile(idOrName) {
     }
     d = { name: info.artistName || '', artwork: (info.artworkUrl100 || '').replace('100x100bb', '600x600bb'), tracks };
   } else {
-    d = await itunesArtist(rawId);
+    // Look up the Latin (or seed) name so Persian queries still reach iTunes.
+    const names = aliasNames(rawId);
+    const latin = seedA?.name || names.find((n) => !/[\u0600-\u06FF]/.test(n)) || rawId;
+    d = await itunesArtist(latin).catch(() => null);
   }
-  const tracks = d.tracks || [];
+  const tracks = d?.tracks || [];
+  if (!seedProf && !d && !m) return null;
+  const merged = [...(seedProf?.tracks || [])];
+  const seenIds = new Set(merged.map((t) => t.id));
+  const seenKeys = new Set(merged.map((t) => normKey(t.playTitle || t.title, t.playArtist || t.artist)));
+  for (const t of tracks) {
+    const k = normKey(t.title, t.artist);
+    if (seenIds.has(t.id) || seenKeys.has(k)) continue;
+    seenIds.add(t.id);
+    seenKeys.add(k);
+    merged.push(t);
+  }
   return {
-    id: m ? rawId : `it:artist:${rawId}`,
+    id: m ? rawId : seedProf?.id || `it:artist:${rawId}`,
     kind: 'artist',
-    name: d.name || rawId,
-    artwork: d.artwork || tracks.find((t) => t.artwork)?.artwork || '',
+    name: seedProf?.name || d?.name || rawId,
+    nameAlt: seedProf?.nameAlt || '',
+    artwork: d?.artwork || seedProf?.artwork || merged.find((t) => t.artwork)?.artwork || '',
+    genre: seedProf?.genre || '',
     biography: null,
-    popular: tracks.slice(0, 10),
-    tracks,
-    albums: [],
-    singles: [],
+    source: seedProf ? 'seed' : 'itunes',
+    ids: {},
+    popular: [...(seedProf?.popular || []), ...merged.filter((t) => !String(t.id).startsWith('seed:'))].slice(0, 10),
+    tracks: merged,
+    albums: seedProf?.albums || [],
+    singles: seedProf?.singles || [],
     collaborations: [],
+    seed: !!seedProf,
   };
 }
 
-/** Artist profile entity by stable ID (`it:artist:…` / `dz:artist:…`) or name. */
+/** Artist profile entity by stable ID (`it:artist:…` / `dz:artist:…` / `seed:artist:…`) or name. Instantly served from cache. */
 export function getArtistProfile(idOrName) {
-  if (serverlessMode()) return serverlessArtistProfile(idOrName);
-  return json(`/api/artists/${encodeURIComponent(idOrName || '')}`);
+  const key = `artist:${String(idOrName || '').toLowerCase()}`;
+  const cached = cacheGet(key, 24 * 60 * 60 * 1000);
+  if (cached) return Promise.resolve(cached);
+  const run = serverlessMode() ? serverlessArtistProfile(idOrName) : json(`/api/artists/${encodeURIComponent(idOrName || '')}`);
+  return run.then((d) => (d && d.id ? cacheSet(key, d) : d));
 }
 
 async function serverlessAlbum(id) {
@@ -388,11 +534,54 @@ async function serverlessAlbum(id) {
   };
 }
 
-/** Album entity + track listing by stable ID (`it:album:…` / `dz:album:…`). */
+/** Album entity + track listing by stable ID (`it:album:…` / `dz:album:…` / `seed:album:…`). Cached. */
 export function getAlbum(id) {
-  if (serverlessMode()) return serverlessAlbum(id);
-  return json(`/api/albums/${encodeURIComponent(id || '')}`);
+  const raw = String(id || '');
+  const seedAlbum = raw.startsWith('seed:album:') ? findSeedAlbum(raw) : null;
+  if (seedAlbum) return Promise.resolve(seedAlbum);
+  const key = `album:${raw.toLowerCase()}`;
+  const cached = cacheGet(key, 24 * 60 * 60 * 1000);
+  if (cached) return Promise.resolve(cached);
+  const run = serverlessMode() ? serverlessAlbum(raw) : json(`/api/albums/${encodeURIComponent(raw)}`);
+  return run.then((d) => (d && d.tracks ? cacheSet(key, d) : d));
 }
+// Resolve a 30-second preview for tracks that have no stored preview URL (bundled seed catalog tracks).
+// Searches iTunes by the Latin title/artist with CORS (works from the phone and the web).
+const previewMem = new Map();
+export async function previewForTrack(track) {
+  if (!track) return '';
+  const have = track.preview || track.previewStandard || '';
+  if (have) return have;
+  const artist = track.playArtist || track.artist || '';
+  const title = track.playTitle || track.title || '';
+  if (!artist && !title) return '';
+  const key = `${normText(artist)}|${normText(title)}`;
+  if (previewMem.has(key)) return previewMem.get(key);
+  try {
+    const r = await fetch(`${ITUNES}/search?term=${encodeURIComponent(`${artist} ${title}`)}&media=music&entity=song&limit=8&country=US`);
+    if (!r.ok) return '';
+    const d = await r.json();
+    const want = normText(title);
+    const aw = normText(artist).split(' ').filter(Boolean);
+    let url = '';
+    for (const raw of d?.results || []) {
+      if (raw.kind !== 'song' || !raw.previewUrl) continue;
+      const nt = normText(raw.trackName);
+      const na = normText(raw.artistName);
+      const titleOk = nt === want || nt.includes(want) || want.includes(nt);
+      const artistOk = !aw.length || aw.every((w) => na.includes(w));
+      if (titleOk && artistOk) {
+        url = raw.previewUrl;
+        break;
+      }
+    }
+    previewMem.set(key, url);
+    return url;
+  } catch {
+    return '';
+  }
+}
+
 export function searchRemixes(q, signal) {
   if (serverlessMode()) return itunesRemixes(q, signal).then((tracks) => ({ query: q, tracks }));
   return json(`/api/remixes?q=${encodeURIComponent(q)}`, { signal });
@@ -434,7 +623,7 @@ export function resolveLink(url) {
 }
 export function getVideo(track) {
   if (serverlessMode()) return serverlessVideoSearch(track);
-  const u = `/api/video?artist=${encodeURIComponent(track.artist || '')}&title=${encodeURIComponent(track.title || '')}`;
+  const u = `/api/video?artist=${encodeURIComponent(track.playArtist || track.artist || '')}&title=${encodeURIComponent(track.playTitle || track.title || '')}`;
   return json(u, undefined, true);
 }
 
@@ -449,7 +638,7 @@ const VIDEO_MIRRORS = [
   { kind: 'invidious', base: 'https://yewtu.be' },
 ];
 export async function serverlessVideoSearch(track) {
-  const q = `${track.artist || ''} ${track.title || ''}`.trim();
+  const q = `${track.playArtist || track.artist || ''} ${track.playTitle || track.title || ''}`.trim();
   if (!q) throw new Error('empty_query');
   for (const m of VIDEO_MIRRORS) {
     try {

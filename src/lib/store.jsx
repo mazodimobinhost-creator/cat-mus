@@ -17,6 +17,7 @@ import {
   getArtistNew,
   scMatchTrack,
   getPlayback,
+  previewForTrack,
   serverlessMode,
   deviceAccountsMode,
 } from './api.js';
@@ -1595,7 +1596,14 @@ export function PlayerProvider({ children }) {
           }
           if (asked) dispatch({ type: 'ATTACH_SC', uid: entryUid, audio: null });
         }
-        const pick = pickPreview(tr, st.quality);
+        let liveTr = tr;
+        if (!tr.preview && !tr.previewStandard) {
+          // Seed catalog / provider tracks with no stored preview: resolve a preview by the Latin name.
+          const pu = await previewForTrack(tr);
+          if (seq !== audioSeqRef.current || stateRef.current.order[stateRef.current.pos] !== entryUid) return;
+          if (pu) liveTr = { ...tr, preview: pu };
+        }
+        const pick = pickPreview(liveTr, st.quality);
         if (!pick.url) {
           notify(t('t.noAudio'));
           dispatch({ type: 'SET_PLAYING', value: false });

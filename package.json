@@ -1,7 +1,7 @@
 {
   "name": "cat-music",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "module",
   "description": "Cat Music - a no-login Spotify-style music player (Persian RTL) with iTunes + Deezer catalog and YouTube music videos.",
   "scripts": {
@@ -10,7 +10,8 @@
     "start": "node server/index.js",
     "client": "vite",
     "scan": "node server/newReleases.js --once",
-    "build:single": "node scripts/build-single.mjs"
+    "build:single": "node scripts/build-single.mjs",
+    "gen:seed": "node scripts/gen-seed-catalog.mjs"
   },
   "dependencies": {
     "@fontsource/figtree": "^6.0.1",

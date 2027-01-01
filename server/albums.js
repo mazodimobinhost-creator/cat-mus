@@ -2,6 +2,7 @@
 import * as itunes from './providers/itunes.js';
 import * as deezer from './providers/deezer.js';
 import { getEntity, saveEntity } from './catalogStore.js';
+import { findSeedAlbum } from './seedCatalog.js';
 
 const cache = new Map();
 const TTL = 12 * 60 * 60 * 1000;
@@ -18,6 +19,17 @@ export function albumIdFromTrack(track) {
 /** Get an album entity + track listing by stable ID (it:album:... or dz:album:...). */
 export async function getAlbum(id) {
   const raw = String(id || '').trim();
+  if (raw.startsWith('seed:album:')) {
+    const hitSeed = cache.get(raw);
+    if (hitSeed && Date.now() - hitSeed.at < TTL) return hitSeed.data;
+    const seedAlbum = findSeedAlbum(raw);
+    if (seedAlbum) {
+      cache.set(raw, { at: Date.now(), data: seedAlbum });
+      saveEntity(seedAlbum.id, 'album', { id: seedAlbum.id, title: seedAlbum.title, artist: seedAlbum.artist, artistId: seedAlbum.artistId || null, artwork: seedAlbum.artwork, releaseDate: seedAlbum.releaseDate, type: seedAlbum.type, trackCount: seedAlbum.trackCount, source: 'seed', seed: true }).catch(() => {});
+      return seedAlbum;
+    }
+    return null;
+  }
   const m = raw.match(ID_RE);
   if (!m) return null;
   const hit = cache.get(raw);
