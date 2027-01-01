@@ -80,19 +80,18 @@ jobs:
         with:
           name: Cat Music ${{ github.ref_name }} (Android APK)
           body: |
-            Cat Music 1.0.4 for Android: a thin WebView shell around the bundled single-file player, fully usable offline.
+            Cat Music 1.0.5 for Android: a thin WebView shell around the bundled single-file player, fully usable offline.
 
-            What is new in 1.0.4:
-            - Lock screen and notification media controls: a real Android MediaSession with the track title, artist and cover art, and working previous / play-pause / next / stop buttons that control the player. The app asks for the notification permission again when playback starts.
-            - Local files: ID3v1/v2, MP4 (m4a), OGG/Opus and FLAC tags are read (title, artist, album, cover). Junk tags and timestamped file names are ignored, so the artist name is right. Artist and album pages built from local files work with no server.
-            - Canvas in Now Playing: a silent full-screen loop (cover slow zoom/pan with an animated gradient from the cover colours, or a real clip when one is available), with a toggle in Settings.
-            - Configurable relay: set a server or relay address in Settings, or bake one in at build time; audio, video lookup and streams use it, and the app falls back to the next provider when the relay is down.
-            - Bilingual names: when both a Persian and an English name exist, both are shown (English under the Persian); a single name stays in its own script.
-            - Search tabs All / Songs / Artists / Albums / Playlists, Artist and Album pages, own-engine full tracks via the relay, Spotify-iOS style redesign (from 1.0.3).
-            - Fixed Android build (MediaSession compile error) and the release step now fails when the build fails.
-            - Signed with the same fixed release key, so 1.0.4 installs over 1.0.2 as an update.
+            What is new in 1.0.5:
+            - Search finds any artist and any song: iTunes, Deezer, SoundCloud and the bundled catalog are queried in parallel, in the typed script and in the known other-script name (e.g. "محسن یگانه" and "Mohsen Yeganeh"). Results are merged and de-duplicated, exact matches come first, and no unrelated artists or filler rows are shown.
+            - Every artist has a full page: albums, singles, collaborations and popular tracks from the merged catalog; every track plays and every album opens. Artist and album results are cached so a second open is instant.
+            - Bundled catalog of 61 common Persian and international artists (95 albums, 218 tracks) with Persian and English names: works before any relay is set up. Local imported files also build artist and album pages with no server.
+            - Web parity: the hosted web app and the single-file web build have the same features as the APK (except phone-only notification and lock-screen controls). The single-file build (docs/index.html = cat-music.html) is published to GitHub Pages.
+            - Local files: ID3v1/v2, MP4 (m4a), OGG/Opus and FLAC tags; junk tags and timestamped file names ignored (from 1.0.4).
+            - Canvas in Now Playing, configurable relay with fallback, bilingual names, Android MediaSession lock-screen and notification controls (from 1.0.4).
+            - Signed with the same fixed release key, so 1.0.5 installs over 1.0.2 / 1.0.4 as an update.
 
-            App name "Cat Music", cat launcher icon, background playback, local file picker, back button support. minSdk 24 (Android 7.0+), targetSdk 35. Full-length audio needs a Cat Music server address (Settings -> About -> Server address); without one the app searches iTunes directly and plays 30-second previews. A server address can also be baked in at build time with the server_url input.
+            App name "Cat Music", cat launcher icon, background playback, local file picker, back button support. minSdk 24 (Android 7.0+), targetSdk 35. Full-length audio needs a Cat Music server or relay address (Settings -> About); without one the app searches the bundled catalog and iTunes directly and plays 30-second previews. A server address can also be baked in at build time with the server_url input.
 
             How to install:
             1. Open this release page on your phone and download the `.apk` file below.
