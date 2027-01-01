@@ -16,6 +16,9 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 
+import android.util.Base64;
+
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -34,6 +37,7 @@ public class PlaybackService extends Service {
     public static final String ACTION_TOGGLE = "com.catmusic.app.action.TOGGLE";
     public static final String ACTION_PREV = "com.catmusic.app.action.PREV";
     public static final String ACTION_NEXT = "com.catmusic.app.action.NEXT";
+    public static final String ACTION_STOP = "com.catmusic.app.action.STOP";
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_ARTIST = "artist";
     public static final String EXTRA_ART = "art";
@@ -46,6 +50,10 @@ public class PlaybackService extends Service {
     private static final int REQ_PREV = 2;
     private static final int REQ_NEXT = 3;
     private static final int REQ_OPEN = 4;
+    private static final int REQ_STOP = 5;
+
+    // True while the foreground service is alive (read by MainActivity).
+    public static volatile boolean RUNNING = false;
 
     // Actions queued for the WebView (polled by MainActivity).
     private static final ConcurrentLinkedQueue<String> PENDING = new ConcurrentLinkedQueue<>();
@@ -77,6 +85,7 @@ public class PlaybackService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        RUNNING = true;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW);
@@ -102,11 +111,6 @@ public class PlaybackService extends Service {
             }
 
             @Override
-            public void onTogglePlayback() {
-                PENDING.add("toggle");
-            }
-
-            @Override
             public void onSkipToNext() {
                 PENDING.add("next");
             }
@@ -118,7 +122,7 @@ public class PlaybackService extends Service {
 
             @Override
             public void onStop() {
-                PENDING.add("pause");
+                PENDING.add("stop");
             }
         });
         session.setActive(true);
@@ -137,6 +141,16 @@ public class PlaybackService extends Service {
         }
         if (ACTION_NEXT.equals(action)) {
             enqueue("next");
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP.equals(action)) {
+            enqueue("stop");
+            releaseWakeLock();
+            try {
+                stopForeground(true);
+            } catch (Exception ignored) {
+            }
+            stopSelf();
             return START_NOT_STICKY;
         }
         if (ACTION_UPDATE.equals(action) && intent != null) {
@@ -162,7 +176,8 @@ public class PlaybackService extends Service {
                     startForeground(NOTIFICATION_ID, n);
                 }
             } catch (Exception e) {
-                stopSelf();
+                // Notification permission missing or foreground start not allowed right now:
+                // keep the service alive and retry on the next update.
                 return START_NOT_STICKY;
             }
             holdWakeLock();
@@ -198,6 +213,25 @@ public class PlaybackService extends Service {
             public void run() {
                 Bitmap bmp = null;
                 HttpURLConnection conn = null;
+                if (url.startsWith("data:")) {
+                    try {
+                        int comma = url.indexOf(',');
+                        if (comma > 0 && url.substring(0, comma).contains(";base64")) {
+                            byte[] raw = Base64.decode(url.substring(comma + 1), Base64.DEFAULT);
+                            bmp = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    if (bmp == null) return;
+                    art = bmp;
+                    updateSession();
+                    try {
+                        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                        if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
+                    } catch (Exception ignored) {
+                    }
+                    return;
+                }
                 try {
                     URL u = new URL(url);
                     conn = (HttpURLConnection) u.openConnection();
@@ -244,6 +278,7 @@ public class PlaybackService extends Service {
                 playing ? "Pause" : "Play",
                 serviceIntent(REQ_TOGGLE, ACTION_TOGGLE)).build();
         Notification.Action next = new Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", serviceIntent(REQ_NEXT, ACTION_NEXT)).build();
+        Notification.Action stop = new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", serviceIntent(REQ_STOP, ACTION_STOP)).build();
 
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
@@ -260,7 +295,8 @@ public class PlaybackService extends Service {
                 .setColor(0xFF1DB954)
                 .addAction(prev)
                 .addAction(toggle)
-                .addAction(next);
+                .addAction(next)
+                .addAction(stop);
         if (art != null) {
             b.setLargeIcon(art);
         }
@@ -304,6 +340,7 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        RUNNING = false;
         releaseWakeLock();
         try {
             if (session != null) {

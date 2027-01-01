@@ -186,3 +186,33 @@ API additions in 1.0.3:
 | GET | `/api/albums/:id` | album entity + track listing |
 | GET | `/api/playback?title=&artist=&duration=` | best audio asset (own-engine stream / widget / preview) |
 | GET | `/api/sc/stream/:id`, `/api/sc/proxy?u=` | relayed SoundCloud HLS playlist and segments (allow-listed hosts) |
+
+---
+
+## v1.0.4 — Android fixes, MediaSession, local tags, Canvas, relay, bilingual names
+
+- **Android build fixed:** removed the invalid `onTogglePlayback()` override from `PlaybackService.java`
+  (it belongs to `MediaSessionCompat`, not the framework `MediaSession.Callback`); the workflow now
+  runs `set -o pipefail` in the gradle step, so a failed compile fails the build.
+- **Lock screen / notification:** the foreground service owns a framework `MediaSession` with track
+  title, artist, cover art and prev / play-pause / next / stop actions. Notification permission is
+  asked again when playback starts; a running service is updated with `startService` (allowed in the
+  background). Stop clears playback and the notification.
+- **Local files:** new `src/lib/tags.js` reads ID3v1, ID3v2.2/2.3/2.4, MP4/M4A `ilst`, OGG/Opus and
+  FLAC Vorbis comments, including embedded cover art. Junk tags (`Unknown`, numeric IDs, phone style
+  `1757337196 Name`) are ignored and the file name `Artist - Title` is used instead. Artist and album
+  pages built from local files work with no server (and `server/artists.js` no longer matches an
+  unrelated provider artist for names it does not really know).
+- **Canvas:** `src/components/Canvas.jsx` plays a real short clip when a track has `canvasUrl`;
+  otherwise the cover slowly zooms / pans over an animated gradient sampled from the cover colours.
+  Paused with the music, respects reduced motion. Toggle in Settings → Canvas.
+- **Relay:** relay base in Settings → About → Relay address (`?relay=` and `CAT_RELAY_URL` /
+  `-PCAT_RELAY_URL` at build time). Audio playback, streams, audio proxy and video lookup use it;
+  when it is down the player falls back to the next provider and video shows the reason.
+  Setup guide: `relay/README.md`.
+- **Video:** video lookup uses the relay; a blocked or unreachable video now shows a clear message
+  with the reason instead of a dead player.
+- **Bilingual names:** artist profiles carry an alternate-script name from Wikipedia interlanguage
+  links (`nameAlt`, e.g. Eminem → امینم) and the UI shows it under the primary name; tracks with
+  `artistAlt` / `titleAlt` show the second line too. No local transliteration or guessing.
+- Version 1.0.4 (versionCode 5), same fixed release keystore, installs over 1.0.2 / 1.0.3.

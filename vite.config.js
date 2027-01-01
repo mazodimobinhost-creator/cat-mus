@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   define: {
     __CAT_SINGLE__: 'false',
+    __CAT_RELAY__: JSON.stringify(process.env.CAT_RELAY_URL || ''),
   },
   server: {
     port: 5173,

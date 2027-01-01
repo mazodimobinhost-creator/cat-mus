@@ -8,6 +8,7 @@ import QueueList from './QueueList.jsx';
 import LyricsPanel from './LyricsPanel.jsx';
 import Visualizer from './Visualizer.jsx';
 import CatPlaceholder from './CatPlaceholder.jsx';
+import Canvas from './Canvas.jsx';
 
 /** Full-screen player — Spotify-iOS style: cover gradient, centered art, title + artist, heart,
  *  thin progress with times (always LTR: elapsed left, total right), shuffle / prev / white round
@@ -15,7 +16,7 @@ import CatPlaceholder from './CatPlaceholder.jsx';
  *  (Now Playing + album), never a search label. No follow button on track screens. */
 export default function NowPlaying() {
   const p = usePlayer();
-  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, t, serverless, previewOnly, openArtist, setRemixTrack } = p;
+  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, t, serverless, previewOnly, openArtist, setRemixTrack, settings } = p;
   const { isPlaying, currentTime, duration, volume, muted, shuffle, repeat, mode, radio } = state;
   const [queueTab, setQueueTab] = useState(false);
   const [lyricsTab, setLyricsTab] = useState(false);
@@ -45,6 +46,8 @@ export default function NowPlaying() {
   // The track's own context: its album (or "Now Playing"), never the search query label.
   const contextMain = track.album && track.album !== 'SoundCloud' ? track.album : t('np.now');
   const contextSub = track.scStream ? t('np.sc') : t('np.now');
+  // Canvas: full-screen loop instead of the static cover (video / SoundCloud slot keeps the slot).
+  const canvasOn = settings?.canvas !== false && !slotOn;
 
   const onTouchStart = (e) => {
     if (e.target.closest && e.target.closest('.np-lyrics-col, .np-queue, .queue-panel, .range, input, textarea, select')) {
@@ -72,7 +75,7 @@ export default function NowPlaying() {
 
   return (
     <div
-      className={cls('np np3', dragDy > 0 && 'is-dragging')}
+      className={cls('np np3', dragDy > 0 && 'is-dragging', canvasOn && 'has-canvas')}
       role="dialog"
       aria-modal="true"
       aria-label={t('np.title')}
@@ -82,7 +85,8 @@ export default function NowPlaying() {
       onTouchEnd={onTouchEnd}
       onTouchCancel={onTouchEnd}
     >
-      {hasArt && <div className="np-bg" style={{ backgroundImage: `url(${art})` }} />}
+      {canvasOn && <Canvas track={track} playing={isPlaying} enabled={canvasOn} />}
+      {hasArt && !canvasOn && <div className="np-bg" style={{ backgroundImage: `url(${art})` }} />}
 
       <header className="np-head">
         <button type="button" className="icon-btn np-close" onClick={() => setNowPlayingOpen(false)} aria-label={t('np.close')}>
@@ -118,6 +122,11 @@ export default function NowPlaying() {
                   <h2 className="np-title" title={shownTitle} dir="auto">
                     {shownTitle}
                   </h2>
+                  {track.titleAlt && track.titleAlt !== shownTitle && (
+                    <span className="np-title-alt" dir="auto" data-testid="np-title-alt">
+                      {track.titleAlt}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className="np-artist np-artist-btn"
@@ -130,6 +139,11 @@ export default function NowPlaying() {
                   >
                     {shownArtist}
                   </button>
+                  {track.artistAlt && track.artistAlt !== shownArtist && (
+                    <span className="np-artist np-artist-alt" dir="auto" data-testid="np-artist-alt">
+                      {track.artistAlt}
+                    </span>
+                  )}
                 </div>
                 <button type="button" className={cls('npv-heart', liked && 'is-liked')} onClick={() => toggleLike(track)} aria-label={liked ? t('np.unlike') : t('np.like')}>
                   <Heart size={26} fill={liked ? 'currentColor' : 'none'} />

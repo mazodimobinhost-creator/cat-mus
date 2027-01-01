@@ -16,11 +16,16 @@ function bestByName(list, name) {
   for (const a of list || []) {
     const n = cleanText(a.name);
     if (!n) continue;
+    // Every word of the requested name must appear as a whole word in the candidate name
+    // (so text like "Artist B" never matches an unrelated artist whose name starts with "artist b").
+    const tt = target.split(' ').filter(Boolean);
+    const nt = n.split(' ').filter(Boolean);
+    if (tt.length && !tt.every((t) => nt.some((w) => w === t || (t.length >= 4 && w.startsWith(t))))) continue;
     let sc = 0;
     if (n === target) sc += 6;
     else if (n.startsWith(target) || target.startsWith(n)) sc += 3;
     else if (n.includes(target) || target.includes(n)) sc += 2;
-    else continue;
+    else sc += 1;
     sc += Math.min(2, Math.log10(Math.max(10, a.fans || 1)) / 3);
     if (!best || sc > best.sc) best = { sc, a };
   }
@@ -43,6 +48,36 @@ async function biography(name) {
   }
 }
 
+// Alternate-script name (Persian <-> English) from Wikipedia interlanguage links (en <-> fa).
+// Only real linked page titles are used; nothing is transliterated or guessed locally.
+async function altName(name) {
+  const src = String(name || '').trim();
+  if (!src) return '';
+  const isFa = /[\u0600-\u06FF]/.test(src);
+  const pairs = isFa ? [['fa', 'en']] : [['en', 'fa']];
+  for (const [from, to] of pairs) {
+    try {
+      const api = `https://${from}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(src)}&prop=langlinks&lllang=${to}&redirects=1&format=json`;
+      const res = await fetch(api, {
+        headers: { 'User-Agent': 'CatMusic/1.0 (https://github.com/mazodimobinhost-creator/cat-mus)' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) continue;
+      const d = await res.json();
+      const pages = d?.query?.pages || {};
+      for (const p of Object.values(pages)) {
+        const ll = p?.langlinks?.[0]?.title || p?.langlinks?.[0]?.['*'];
+        if (!ll) continue;
+        const otherFa = /[\u0600-\u06FF]/.test(ll);
+        if (otherFa !== isFa) return String(ll).trim();
+      }
+    } catch {
+      /* try the next direction */
+    }
+  }
+  return '';
+}
+
 /** Locate the artist entity by stable ID or by name. Never creates an artist from arbitrary text: the name must match a real provider artist. */
 export async function findArtist(q) {
   const query = String(q || '').trim().slice(0, 120);
@@ -57,11 +92,11 @@ export async function findArtist(q) {
     return { ...info, ids: src === 'dz' ? { deezer: id } : { itunes: id } };
   }
   const [dzList, itList] = await Promise.allSettled([deezer.searchArtists(query, 8), itunes.searchArtists(query, 8)]);
-  const name = (dzList.status === 'fulfilled' && dzList.value[0]?.name) || (itList.status === 'fulfilled' && itList.value[0]?.name) || query;
-  const dz = dzList.status === 'fulfilled' ? bestByName(dzList.value, name) : null;
-  const it = itList.status === 'fulfilled' ? bestByName(itList.value, name) : null;
+  // The requested name itself must match a real provider artist (no artist is invented from arbitrary text).
+  const dz = dzList.status === 'fulfilled' ? bestByName(dzList.value, query) : null;
+  const it = itList.status === 'fulfilled' ? bestByName(itList.value, query) : null;
   if (!dz && !it) return null;
-  const displayName = dz?.name || it?.name || name;
+  const displayName = dz?.name || it?.name || query;
   const ids = {};
   if (dz) ids.deezer = String(dz.id).replace(/^dz:artist:/, '');
   if (it) ids.itunes = String(it.id).replace(/^it:artist:/, '');
@@ -98,12 +133,13 @@ export async function getArtistProfile(q) {
     }
   }
 
-  const [dzTop, itTracks, dzAlbums, itAlbums, bio] = await Promise.all([
+  const [dzTop, itTracks, dzAlbums, itAlbums, bio, nameAlt] = await Promise.all([
     artist.ids?.deezer ? deezer.artistTop(artist.ids.deezer, 100) : Promise.resolve([]),
     artist.ids?.itunes ? itunes.artistTracks(artist.ids.itunes, 200) : Promise.resolve([]),
     artist.ids?.deezer ? deezer.artistAlbums(artist.ids.deezer) : Promise.resolve([]),
     artist.ids?.itunes ? itunes.artistAlbums(artist.ids.itunes) : Promise.resolve([]),
     getEntity(`${artist.id}:bio`).catch(() => null).then((saved) => saved?.text ? saved : biography(artist.name)),
+    altName(artist.name),
   ]);
 
   const allTracks = dedupeTracks([...dzTop, ...itTracks]).filter((t) => sameArtist(t.artist, artist.name));
@@ -130,6 +166,7 @@ export async function getArtistProfile(q) {
     id: artist.id,
     kind: 'artist',
     name: artist.name,
+    nameAlt: nameAlt && nameAlt.toLowerCase() !== String(artist.name).toLowerCase() ? nameAlt : '',
     artwork: artist.artwork || popular.find((t) => t.artwork)?.artwork || '',
     genre: artist.genre || '',
     biography: bio || null,

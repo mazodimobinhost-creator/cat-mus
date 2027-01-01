@@ -9,15 +9,52 @@ import { num, cls, heroBg } from '../lib/utils.js';
  *  (+ queue / download / shuffle / green play) and the track listing with durations. */
 export default function Album() {
   const p = usePlayer();
-  const { albumId, t, playList, state, currentTrack, togglePlay, openArtist, addToQueue, cacheTracks, notify, navigate } = p;
+  const { albumId, t, playList, state, currentTrack, togglePlay, openArtist, addToQueue, cacheTracks, notify, navigate, localTracks } = p;
   const [data, setData] = useState(null);
   const [status, setStatus] = useState('loading');
   const [reload, setReload] = useState(0);
+
+  const isLocalAlbum = String(albumId || '').startsWith('local:album:');
 
   useEffect(() => {
     let alive = true;
     setStatus('loading');
     setData(null);
+    if (isLocalAlbum) {
+      // Album built from the user's local files: works with no server at all.
+      try {
+        const [, albumPart, artistPart] = String(albumId).split('|');
+        const albumName = decodeURIComponent(String(albumPart || '').replace(/^local:album:/, ''));
+        const artistName = decodeURIComponent(String(artistPart || ''));
+        const tracks = (localTracks || []).filter(
+          (tr) => tr && tr.source === 'local' && String(tr.album || '') === albumName && (!artistName || String(tr.artist || '') === artistName)
+        );
+        if (!tracks.length) {
+          setStatus('error');
+          return () => {
+            alive = false;
+          };
+        }
+        setData({
+          id: albumId,
+          kind: 'album',
+          title: albumName,
+          artist: artistName || tracks[0].artist || '',
+          artwork: tracks.find((tr) => tr.artwork)?.artwork || '',
+          releaseDate: tracks.find((tr) => tr.releaseDate)?.releaseDate || null,
+          trackCount: tracks.length,
+          type: tracks.length <= 3 ? 'single' : 'album',
+          tracks,
+          local: true,
+        });
+        setStatus('ok');
+      } catch {
+        setStatus('error');
+      }
+      return () => {
+        alive = false;
+      };
+    }
     getAlbum(albumId)
       .then((d) => {
         if (!alive) return;
@@ -35,7 +72,7 @@ export default function Album() {
     return () => {
       alive = false;
     };
-  }, [albumId, reload]);
+  }, [albumId, reload, isLocalAlbum, localTracks]);
 
   const tracks = data?.tracks || [];
   const label = data?.title || t('album.album');

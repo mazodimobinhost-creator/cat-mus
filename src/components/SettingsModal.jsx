@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { X, Palette, SlidersHorizontal, Timer, AlarmClock, DownloadCloud, Gauge, Check, Trash2, User, Sparkles, Globe, Server, Wifi, Info, HardDrive, ExternalLink, ChevronRight, ChevronLeft, ShieldCheck, Bell, Crown } from 'lucide-react';
+import { X, Clapperboard, Palette, SlidersHorizontal, Timer, AlarmClock, DownloadCloud, Gauge, Check, Trash2, User, Sparkles, Globe, Server, Wifi, Info, HardDrive, ExternalLink, ChevronRight, ChevronLeft, ShieldCheck, Bell, Crown } from 'lucide-react';
 import { usePlayer, EQ_PRESETS, SLEEP_OPTIONS, SPEED_OPTIONS, QUALITY_OPTIONS } from '../lib/store.jsx';
 import { THEMES, ACCENTS } from '../lib/themes.js';
 import { num, formatBytes, formatTime, cls, APP_VERSION } from '../lib/utils.js';
-import { isSingleBuild, getApiBase, setApiBase } from '../lib/api.js';
+import { isSingleBuild, getApiBase, setApiBase, getRelayBase, setRelayBase } from '../lib/api.js';
 
 function Remaining({ at }) {
   const [now, setNow] = useState(Date.now());
@@ -24,6 +24,7 @@ export default function SettingsModal() {
   const [caching, setCaching] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [serverUrl, setServerUrl] = useState(() => getApiBase());
+  const [relayUrl, setRelayUrl] = useState(() => getRelayBase());
   const [page, setPage] = useState('list'); // list | premium | playback | privacy | about
   const [estimate, setEstimate] = useState(0);
 
@@ -89,7 +90,16 @@ export default function SettingsModal() {
       notify(t('search.errInvalid'), 'error');
       return;
     }
-    notify(v ? t('sa.serverSaved') : t('sa.serverCleared'));
+    const rv = relayUrl.trim();
+    if (rv && !/^https?:\/\//i.test(rv)) {
+      notify(t('search.errInvalid'), 'error');
+      return;
+    }
+    if (!setRelayBase(rv)) {
+      notify(t('search.errInvalid'), 'error');
+      return;
+    }
+    notify(v || rv ? t('sa.serverSaved') : t('sa.serverCleared'));
     setTimeout(() => window.location.reload(), 400);
   };
 
@@ -157,6 +167,16 @@ export default function SettingsModal() {
                   <span>{t('set.wifiOnlyHint')}</span>
                 </span>
                 <Toggle on={settings.wifiOnly} onChange={(v) => updateSettings({ wifiOnly: v })} label={t('st.dataSaver')} />
+              </div>
+              <div className="st-row st-row--toggle">
+                <span className="st-row-ico">
+                  <Clapperboard size={20} />
+                </span>
+                <span className="st-row-text">
+                  <strong>{t('st.canvas')}</strong>
+                  <span>{t('st.canvasSub')}</span>
+                </span>
+                <Toggle on={settings.canvas !== false} onChange={(v) => updateSettings({ canvas: v })} label={t('st.canvas')} />
               </div>
               <Row icon={Gauge} label={t('st.playback')} sub={t('set.playback')} testid="st-playback" onClick={() => setPage('playback')} />
               <div className="st-row st-row--toggle">
@@ -448,11 +468,13 @@ export default function SettingsModal() {
                       </h4>
                       <form className="server-form" onSubmit={saveServer}>
                         <input className="input" dir="ltr" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder={t('sa.serverPh')} aria-label={t('sa.serverTitle')} />
+                        <input className="input" dir="ltr" value={relayUrl} onChange={(e) => setRelayUrl(e.target.value)} placeholder={t('sa.relayPh')} aria-label={t('sa.relayTitle')} data-testid="relay-input" />
                         <button type="submit" className="btn btn-primary btn-mini">
                           {t('c.save')}
                         </button>
                       </form>
                       <p className="set-hint">{t('sa.serverHint')}</p>
+                      <p className="set-hint">{t('sa.relayHint')}</p>
                     </section>
                   )}
                 </>

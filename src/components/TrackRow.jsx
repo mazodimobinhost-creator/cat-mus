@@ -113,6 +113,11 @@ export default function TrackRow({ track, index, list, listLabel, showAlbum = tr
                 {track.artist}
               </button>
             ) : null}
+            {track.artistAlt && track.artistAlt !== track.artist && (
+              <span className="tr3-sub-alt" dir="auto" data-testid="row-artist-alt">
+                {track.artistAlt}
+              </span>
+            )}
             {track.explicit && <span className="explicit" title={t('row.explicit')}>E</span>}
           </span>
         </span>

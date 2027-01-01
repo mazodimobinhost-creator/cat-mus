@@ -10,8 +10,8 @@ android {
         applicationId 'com.catmusic.app'
         minSdk 24
         targetSdk 35
-        versionCode 4
-        versionName '1.0.3'
+        versionCode 5
+        versionName '1.0.4'
 
         // Optional server URL baked in at build time (server features + web accounts):
         //   gradle -p android assembleRelease -PCAT_SERVER_URL=https://your-app.vercel.app
@@ -19,6 +19,10 @@ android {
         // also be set later inside the app: Settings -> Storage & about -> Server address.
         def catServerUrl = (project.findProperty('CAT_SERVER_URL') ?: '').toString().trim()
         buildConfigField 'String', 'CAT_SERVER_URL', '"' + catServerUrl.replace('\\', '').replace('"', '') + '"'
+        // Optional relay base URL baked in at build time (audio/video relay):
+        //   gradle -p android assembleRelease -PCAT_RELAY_URL=https://your-relay.vercel.app
+        def catRelayUrl = (project.findProperty('CAT_RELAY_URL') ?: '').toString().trim()
+        buildConfigField 'String', 'CAT_RELAY_URL', '"' + catRelayUrl.replace('\\', '').replace('"', '') + '"'
     }
 
     buildFeatures {
@@ -26,7 +30,7 @@ android {
     }
 
     signingConfigs {
-        // One fixed release keystore for every Cat Music release, so v1.0.3 and later install over
+        // One fixed release keystore for every Cat Music release, so v1.0.4 and later install over
         // the old APK as an update (same signature). The keystore lives in android/keystore/.
         release {
             storeFile file('../keystore/catmusic-release.jks')

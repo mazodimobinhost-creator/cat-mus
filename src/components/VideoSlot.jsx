@@ -33,7 +33,7 @@ export default function VideoSlot({ variant = 'full' }) {
       {!on && hasError && (
         <div className="video-slot-msg video-slot-msg--err">
           <TriangleAlert size={24} />
-          <span>{mode === 'soundcloud' ? t('t.scFail') : t('t.videoNotEmbed')}</span>
+          <span>{mode === 'soundcloud' ? t('t.scFail') : video.error && /timeout|unreachable|search_failed|yt-/.test(video.error) ? t('t.videoRelayDown') : t('t.videoNotEmbed')}</span>
           <div className="video-slot-actions">
             <button type="button" className="btn btn-ghost btn-mini" onClick={() => p.retryCurrent()}>
               <RefreshCw size={13} /> {t('c.retry')}

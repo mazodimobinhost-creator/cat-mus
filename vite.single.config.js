@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react()],
   define: {
     __CAT_SINGLE__: 'true',
+    __CAT_RELAY__: JSON.stringify(process.env.CAT_RELAY_URL || ''),
   },
   base: './',
   build: {

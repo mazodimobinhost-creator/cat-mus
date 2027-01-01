@@ -68,6 +68,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private long lastBackPress = 0L;
     private boolean serviceRunning = false;
+    private boolean askedNotifForPlayback = false;
     private boolean lastPlaying = false;
     private String lastTitle = "";
     private String lastArtist = "";
@@ -172,6 +173,10 @@ public class MainActivity extends Activity {
             if (BuildConfig.CAT_SERVER_URL != null && !BuildConfig.CAT_SERVER_URL.isEmpty()) {
                 url += "?api=" + Uri.encode(BuildConfig.CAT_SERVER_URL);
             }
+            // Relay base URL baked in at build time (-PCAT_RELAY_URL=...) -> ?relay= override.
+            if (BuildConfig.CAT_RELAY_URL != null && !BuildConfig.CAT_RELAY_URL.isEmpty()) {
+                url += (url.contains("?") ? "&" : "?") + "relay=" + Uri.encode(BuildConfig.CAT_RELAY_URL);
+            }
             webView.loadUrl(url);
         }
         handler.postDelayed(poller, POLL_MS);
@@ -224,6 +229,12 @@ public class MainActivity extends Activity {
             long duration = o.optLong("d", 0);
             long position = o.optLong("pos", 0);
             boolean hasTrack = title != null && !title.isEmpty();
+            if (playing && hasTrack && !askedNotifForPlayback && Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                askedNotifForPlayback = true;
+                askNotificationPermission();
+            }
+            if (!PlaybackService.RUNNING) serviceRunning = false;
             if (hasTrack) {
                 boolean changed = !serviceRunning || playing != lastPlaying || !title.equals(lastTitle) || !artist.equals(lastArtist) || !art.equals(lastArt) || Math.abs(position - lastPos) >= 5;
                 if (changed) {
@@ -251,10 +262,19 @@ public class MainActivity extends Activity {
         i.putExtra(PlaybackService.EXTRA_DURATION, duration);
         i.putExtra(PlaybackService.EXTRA_POSITION, position);
         try {
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-            else startService(i);
-            serviceRunning = true;
+            if (PlaybackService.RUNNING || serviceRunning) {
+                // The foreground service is already alive: plain startService is always allowed.
+                startService(i);
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(i);
+                serviceRunning = true;
+            } else {
+                startService(i);
+                serviceRunning = true;
+            }
         } catch (Exception ignored) {
+            // Android 12+ can refuse a foreground-service start from the background.
+            // serviceRunning stays false and the next poll retries.
         }
     }
 

@@ -32,6 +32,7 @@ import {
   delLocalFile,
 } from './idb.js';
 import { applyTheme } from './themes.js';
+import { readTags, nameFromFile, isJunkTag, stripFileId } from './tags.js';
 import { loadScApi } from './sc.js';
 import { normKey, formatDateOnly, APP_VERSION, haptic, isCellular } from './utils.js';
 import { localRegister, localLogin, localMe, localLogout, localSaveData } from './localAuth.js';
@@ -73,6 +74,7 @@ const DEFAULT_SETTINGS = {
   autoCache: true,
   wifiOnly: false,
   notifications: true,
+  canvas: true,
   alarm: { enabled: false, time: '07:00', track: null, lastFired: '' },
 };
 
@@ -1754,6 +1756,12 @@ export function PlayerProvider({ children }) {
           }, 900);
           return;
         }
+        notify(t('t.videoRelayDown'), 'error');
+        if (track.videoOnly) {
+          dispatch({ type: 'VIDEO_FAIL', reason: 'search_failed', fallback: false });
+          dispatch({ type: 'SET_PLAYING', value: false });
+          return;
+        }
         fallbackFromVideo(track, 'search_failed');
       }
     },
@@ -2284,14 +2292,47 @@ export function PlayerProvider({ children }) {
       for (const file of files) {
         if (file.size > 150 * 1024 * 1024) continue;
         const id = `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-        const base = file.name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
-        let title = base;
-        let artist = t('row.source.local');
-        const parts = base.split(/\s+[-–—]\s+/);
-        if (parts.length >= 2) {
-          artist = parts[0].trim();
-          title = parts.slice(1).join(' - ').trim();
-        }
+        // Read the real tags first (ID3v1/v2, MP4, OGG/Opus, FLAC). Junk values are ignored.
+        const tags = await readTags(file);
+        const localLabel = t('row.source.local');
+        const junk = (v) => !v || isJunkTag(v);
+        const tagTitle = junk(tags.title) ? '' : tags.title;
+        const tagArtist = junk(tags.artist) ? (junk(tags.albumArtist) ? '' : tags.albumArtist) : tags.artist;
+        const fromName = nameFromFile(file.name, '');
+        const nameArtist = junk(fromName.artist) ? '' : fromName.artist;
+        const nameTitle = junk(fromName.title) ? '' : fromName.title;
+        // The file's own artist stays when the tag is junk: filename "Artist - Title" next, then the local label.
+        const artist = tagArtist || nameArtist || localLabel;
+        const title = tagTitle || nameTitle || stripFileId(file.name.replace(/\.[^.]+$/, '')) || file.name;
+        const tagAlbum = junk(tags.album) ? '' : tags.album;
+        const album = tagAlbum || localLabel;
+        // Duration from the audio file itself (fast metadata read, 3 s cap).
+        const duration = await new Promise((resolve) => {
+          let done = false;
+          const finish = (v) => {
+            if (done) return;
+            done = true;
+            resolve(Math.max(0, Math.round(Number(v) || 0)));
+          };
+          try {
+            const au = new Audio();
+            const u = URL.createObjectURL(file);
+            au.preload = 'metadata';
+            au.onloadedmetadata = () => {
+              try {
+                URL.revokeObjectURL(u);
+              } catch {
+                /* ignore */
+              }
+              finish(au.duration);
+            };
+            au.onerror = () => finish(0);
+            setTimeout(() => finish(0), 3000);
+            au.src = u;
+          } catch {
+            finish(0);
+          }
+        });
         const saved = await putLocalFile({ id, name: file.name, type: file.type || 'audio/mpeg', blob: file, at: Date.now() });
         if (!saved) notify(t('t.localSaveFail'), 'error');
         const lk = `lk-${id}`;
@@ -2300,14 +2341,15 @@ export function PlayerProvider({ children }) {
           localKey: lk,
           title: title || file.name,
           artist,
-          album: t('row.source.local'),
-          artwork: '',
+          album,
+          albumId: album !== localLabel ? `local:album:${encodeURIComponent(album)}|${encodeURIComponent(artist)}` : null,
+          artwork: tags.picture || '',
           preview: '',
           previewStandard: '',
           quality: 'high',
           source: 'local',
-          releaseDate: null,
-          duration: 0,
+          releaseDate: tags.year || null,
+          duration,
           explicit: false,
           itunesId: null,
           deezerId: null,
@@ -2992,6 +3034,7 @@ export function PlayerProvider({ children }) {
   const metaTitle = currentTrack ? currentTrack.scTitle || currentTrack.title || '' : '';
   const metaArtist = currentTrack ? currentTrack.scArtist || currentTrack.artist || '' : '';
   const metaArt = currentTrack ? currentTrack.scArtwork || currentTrack.artwork || '' : '';
+  const metaArtUsable = metaArt && !metaArt.startsWith('blob:') ? metaArt : '';
   useEffect(() => {
     try {
       if ('mediaSession' in navigator && currentTrack) {
@@ -3000,7 +3043,7 @@ export function PlayerProvider({ children }) {
             title: metaTitle,
             artist: metaArtist,
             album: currentTrack.album || '',
-            artwork: metaArt ? [{ src: metaArt, sizes: '512x512', type: 'image/jpeg' }] : [],
+            artwork: metaArtUsable ? [{ src: metaArtUsable, sizes: '512x512', type: metaArtUsable.startsWith('data:image/png') ? 'image/png' : 'image/jpeg' }] : [],
           });
         } catch {
           /* ignore */
@@ -3024,7 +3067,7 @@ export function PlayerProvider({ children }) {
     } catch {
       /* ignore */
     }
-  }, [currentTrack, state.isPlaying, metaTitle, metaArtist, metaArt]);
+  }, [currentTrack, state.isPlaying, metaTitle, metaArtist, metaArtUsable]);
 
   useEffect(() => {
     window.__catNow = () => {
@@ -3035,7 +3078,7 @@ export function PlayerProvider({ children }) {
         t: tr.scTitle || tr.title || '',
         a: tr.scArtist || tr.artist || '',
         al: tr.album || '',
-        art: tr.scArtwork || tr.artwork || '',
+        art: (tr.scArtwork || tr.artwork || '').startsWith('blob:') ? '' : tr.scArtwork || tr.artwork || '',
         d: Math.round(s.duration || 0),
         pos: Math.round(s.currentTime || 0),
         mode: s.mode || 'audio',
@@ -3048,6 +3091,16 @@ export function PlayerProvider({ children }) {
         else if (act === 'pause') dispatch({ type: 'SET_PLAYING', value: false });
         else if (act === 'next') dispatch({ type: 'NEXT', user: true });
         else if (act === 'prev') dispatch({ type: 'PREV' });
+        else if (act === 'stop') {
+          dispatch({ type: 'SET_PLAYING', value: false });
+          try {
+            const s2 = stateRef.current;
+            const tr = trackOf(s2);
+            if (tr) seekRef.current(0);
+          } catch {
+            /* ignore */
+          }
+        }
       } catch {
         /* ignore */
       }

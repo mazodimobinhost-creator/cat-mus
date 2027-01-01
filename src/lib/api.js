@@ -4,6 +4,7 @@
 import { cleanText, normKey } from './utils.js';
 
 const API_LS = 'catmusic.apiBase.v1';
+const RELAY_LS = 'catmusic.relayBase.v1';
 
 export const SINGLE_BUILD = typeof __CAT_SINGLE__ !== 'undefined' ? !!__CAT_SINGLE__ : false;
 
@@ -45,16 +46,60 @@ function apiUrl(path) {
   return base ? base + path : path;
 }
 
+function bakedRelay() {
+  try {
+    return typeof __CAT_RELAY__ !== 'undefined' ? String(__CAT_RELAY__ || '') : '';
+  } catch {
+    return '';
+  }
+}
+/**
+ * Relay base: the server that resolves full audio streams, stream proxy and video lookups.
+ * Order: ?relay= URL parameter -> relay saved in Settings -> server address from Settings
+ * -> relay baked in at build time (CAT_RELAY_URL). Empty = same origin (hosted app).
+ */
+export function getRelayBase() {
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('relay');
+    if (fromUrl) return fromUrl.replace(/\/+$/, '');
+    const v = localStorage.getItem(RELAY_LS);
+    if (v) return String(v).replace(/\/+$/, '');
+  } catch {
+    /* ignore */
+  }
+  return getApiBase() || bakedRelay().replace(/\/+$/, '');
+}
+export function setRelayBase(value) {
+  try {
+    const v = String(value || '').trim().replace(/\/+$/, '');
+    if (v && !/^https?:\/\//i.test(v)) return false;
+    if (v) localStorage.setItem(RELAY_LS, v);
+    else localStorage.removeItem(RELAY_LS);
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** True there is a server/relay configured for single-file builds. */
+export function hasRelay() {
+  return !SINGLE_BUILD || !!getRelayBase();
+}
+function relayUrl(path) {
+  if (!SINGLE_BUILD) return path;
+  const base = getRelayBase();
+  return base ? base + path : path;
+}
+
 export function serverNeededError() {
   const e = new Error('This feature needs the Cat Music server.');
   e.serverNeeded = true;
   return e;
 }
 
-async function json(url, opts) {
+async function json(url, opts, relay = false) {
   let res;
   try {
-    res = await fetch(apiUrl(url), opts);
+    res = await fetch(relay ? relayUrl(url) : apiUrl(url), opts);
   } catch (e) {
     const err = new Error('network');
     err.code = 'network';
@@ -80,7 +125,7 @@ async function json(url, opts) {
   return res.json();
 }
 
-const post = (url, body) => json(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const post = (url, body, relay = false) => json(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }, relay);
 
 // ---------- direct iTunes fallback (works from a plain file, CORS-enabled) ----------
 const ITUNES = 'https://itunes.apple.com';
@@ -215,7 +260,7 @@ export function getArtist(name) {
 function absolutePlayback(a) {
   if (!a) return null;
   let playbackUrl = a.playbackUrl || '';
-  if (playbackUrl && playbackUrl.startsWith('/api/')) playbackUrl = `${apiUrl(playbackUrl)}`;
+  if (playbackUrl && playbackUrl.startsWith('/api/')) playbackUrl = `${SINGLE_BUILD ? relayUrl(playbackUrl) : apiUrl(playbackUrl)}`;
   let widgetUrl = a.widgetUrl || '';
   return { ...a, playbackUrl, widgetUrl };
 }
@@ -224,7 +269,7 @@ function absolutePlayback(a) {
 export function getPlayback(track) {
   if (serverlessMode()) return Promise.resolve(null);
   const u = `/api/playback?title=${encodeURIComponent(track?.title || '')}&artist=${encodeURIComponent(track?.artist || '')}&duration=${encodeURIComponent(Math.round(Number(track?.duration) || 0))}`;
-  return json(u).then(absolutePlayback).catch((e) => {
+  return json(u, undefined, true).then(absolutePlayback).catch((e) => {
     if (e?.serverNeeded) return null;
     throw e;
   });
@@ -390,7 +435,7 @@ export function resolveLink(url) {
 export function getVideo(track) {
   if (serverlessMode()) return serverlessVideoSearch(track);
   const u = `/api/video?artist=${encodeURIComponent(track.artist || '')}&title=${encodeURIComponent(track.title || '')}`;
-  return json(u);
+  return json(u, undefined, true);
 }
 
 // No-server build: search YouTube through public front-end mirrors (they allow browser CORS), so the
@@ -478,7 +523,7 @@ export function apiLogout() {
 /** Same-origin proxy URL in the hosted app; direct URL in the no-server build. */
 export function proxyAudioUrl(raw) {
   if (serverlessMode()) return raw;
-  return `/api/audio?url=${encodeURIComponent(raw)}`;
+  return relayUrl(`/api/audio?url=${encodeURIComponent(raw)}`);
 }
 
 export function normKeyClient(title, artist) {

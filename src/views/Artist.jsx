@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Play, Pause, Shuffle, Star, RefreshCw, User, Music2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
 import { getArtistProfile } from '../lib/api.js';
@@ -9,12 +9,37 @@ import { num, cls, formatDateOnly } from '../lib/utils.js';
  *  popular tracks, albums, singles and collaborations (albums open the Album Details view). */
 export default function Artist() {
   const p = usePlayer();
-  const { artistName, t, playList, state, currentTrack, togglePlay, toggleFollow, isFollowed, serverless, openAlbum } = p;
+  const { artistName, t, playList, state, currentTrack, togglePlay, toggleFollow, isFollowed, serverless, openAlbum, localTracks } = p;
   const [data, setData] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ok | error
   const [reload, setReload] = useState(0);
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [bioOpen, setBioOpen] = useState(false);
+
+  // Local files by this artist (no server needed): artist pages built from the user's own files.
+  const normName = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const localList = useMemo(() => localTracks.filter((tr) => tr && normName(tr.artist) === normName(artistName)), [localTracks, artistName]);
+  const localProfile = useMemo(() => {
+    if (!localList.length) return null;
+    const albumMap = new Map();
+    for (const tr of localList) {
+      if (!tr.album || !tr.albumId) continue;
+      if (!albumMap.has(tr.albumId)) albumMap.set(tr.albumId, { id: tr.albumId, title: tr.album, artist: tr.artist, artwork: tr.artwork || '', releaseDate: tr.releaseDate || null, type: 'album', source: 'local' });
+    }
+    return {
+      id: `local:artist:${artistName}`,
+      name: artistName,
+      nameAlt: '',
+      artwork: localList.find((tr) => tr.artwork)?.artwork || '',
+      biography: null,
+      popular: localList.slice(0, 10),
+      tracks: localList,
+      albums: [...albumMap.values()],
+      singles: [],
+      collaborations: [],
+      local: true,
+    };
+  }, [localList, artistName]);
 
   useEffect(() => {
     let alive = true;
@@ -22,17 +47,33 @@ export default function Artist() {
     setData(null);
     setShowAllTracks(false);
     setBioOpen(false);
+    if (serverless) {
+      if (localProfile) {
+        setData(localProfile);
+        setStatus('ok');
+      } else {
+        setStatus('error');
+      }
+      return () => {
+        alive = false;
+      };
+    }
     getArtistProfile(artistName)
       .then((d) => {
         if (!alive) return;
+        const remoteTracks = Array.isArray(d?.tracks) ? d.tracks : [];
+        const remoteAlbums = Array.isArray(d?.albums) ? d.albums : [];
+        const tracksMerged = [...localList, ...remoteTracks].filter((tr, i, arr) => arr.findIndex((x) => x.id === tr.id) === i);
+        const albumsMerged = [...(localProfile?.albums || []), ...remoteAlbums].filter((al, i, arr) => arr.findIndex((x) => x.id === al.id) === i);
         setData({
           id: d?.id || '',
           name: d?.name || artistName,
-          artwork: d?.artwork || '',
+          nameAlt: d?.nameAlt || '',
+          artwork: d?.artwork || localProfile?.artwork || '',
           biography: d?.biography || null,
           popular: Array.isArray(d?.popular) ? d.popular : [],
-          tracks: Array.isArray(d?.tracks) ? d.tracks : [],
-          albums: Array.isArray(d?.albums) ? d.albums : [],
+          tracks: tracksMerged,
+          albums: albumsMerged,
           singles: Array.isArray(d?.singles) ? d.singles : [],
           collaborations: Array.isArray(d?.collaborations) ? d.collaborations : [],
         });
@@ -40,15 +81,23 @@ export default function Artist() {
       })
       .catch(() => {
         if (!alive) return;
+        if (localProfile) {
+          setData(localProfile);
+          setStatus('ok');
+          return;
+        }
         setStatus('error');
       });
     return () => {
       alive = false;
     };
-  }, [artistName, reload]);
+  }, [artistName, reload, localProfile, localList, serverless]);
 
   const tracks = data?.tracks || [];
-  const popular = data?.popular?.length ? data.popular : tracks.slice(0, 10);
+  // Local files by this artist come first in the list, then the catalog's popular tracks.
+  const localIds = new Set(localList.map((tr) => tr.id));
+  const remotePopular = (data?.popular?.length ? data.popular : tracks).filter((tr) => !localIds.has(tr.id));
+  const popular = [...localList, ...remotePopular].slice(0, Math.max(10, localList.length));
   const albums = data?.albums || [];
   const singles = data?.singles || [];
   const collabs = data?.collaborations || [];
@@ -76,6 +125,11 @@ export default function Artist() {
               <Music2 size={13} /> {t('artist.kicker')}
             </span>
             <h1 className="artist-name" dir="auto">{displayName}</h1>
+            {data?.nameAlt && data.nameAlt !== displayName && (
+              <p className="ar3-name-alt" dir="auto" data-testid="artist-name-alt">
+                {data.nameAlt}
+              </p>
+            )}
             <p className="coll-meta">
               {status === 'ok' ? `${t('c.songs', { n: num(tracks.length) })}${albums.length ? ` · ${num(albums.length)} ${t('artist.albums')}` : ''}` : t('search.resolving')}
             </p>
@@ -125,7 +179,7 @@ export default function Artist() {
         {status === 'ok' && tracks.length === 0 && albums.length === 0 && (
           <div className="state-box">
             <strong>{t('artist.empty', { name: displayName })}</strong>
-            <span>{serverless ? t('sa.artistHint') : t('artist.emptyHint')}</span>
+            <span>{t('artist.emptyHint')}</span>
           </div>
         )}
 
