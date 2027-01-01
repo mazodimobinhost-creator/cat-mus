@@ -47,20 +47,12 @@ export default function Artist() {
     setData(null);
     setShowAllTracks(false);
     setBioOpen(false);
-    if (serverless) {
-      if (localProfile) {
-        setData(localProfile);
-        setStatus('ok');
-      } else {
-        setStatus('error');
-      }
-      return () => {
-        alive = false;
-      };
-    }
+    // Works with and without a server: getArtistProfile() uses the bundled catalog + iTunes
+    // directly in the single-file build, and the merged server catalog when a server is set.
     getArtistProfile(artistName)
       .then((d) => {
         if (!alive) return;
+        if (!d && localProfile) { setData(localProfile); setStatus('ok'); return; }
         const remoteTracks = Array.isArray(d?.tracks) ? d.tracks : [];
         const remoteAlbums = Array.isArray(d?.albums) ? d.albums : [];
         const tracksMerged = [...localList, ...remoteTracks].filter((tr, i, arr) => arr.findIndex((x) => x.id === tr.id) === i);
