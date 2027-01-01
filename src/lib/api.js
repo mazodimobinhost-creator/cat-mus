@@ -200,6 +200,88 @@ function mapItunes(raw) {
   };
 }
 
+// ---------- Deezer direct fallback via JSONP (Deezer has no CORS headers; JSONP works from the web and the APK) ----------
+const DEEZER = 'https://api.deezer.com';
+let dzSeq = 0;
+function deezerJsonp(path, timeoutMs = 7000) {
+  return new Promise((resolve) => {
+    try {
+      if (typeof document === 'undefined') return resolve(null);
+      const cb = `__catDz${Date.now()}_${++dzSeq}`;
+      const s = document.createElement('script');
+      let done = false;
+      let timer = null;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        try { delete window[cb]; } catch { window[cb] = undefined; }
+        try { s.remove(); } catch { /* ignore */ }
+        resolve(v);
+      };
+      window[cb] = (d) => finish(d);
+      s.onerror = () => finish(null);
+      timer = setTimeout(() => finish(null), timeoutMs);
+      s.async = true;
+      s.src = `${DEEZER}${path}${path.includes('?') ? '&' : '?'}output=jsonp&callback=${cb}`;
+      (document.head || document.documentElement).appendChild(s);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+function mapDzArtist(a) {
+  if (!a || !a.id || !a.name) return null;
+  return { id: `dz:artist:${a.id}`, kind: 'artist', name: a.name, artwork: a.picture_xl || a.picture_big || a.picture_medium || '', genre: '', source: 'deezer', providerId: String(a.id) };
+}
+function mapDzAlbum(a) {
+  if (!a || !a.id || !a.title) return null;
+  return {
+    id: `dz:album:${a.id}`,
+    kind: 'album',
+    title: a.title,
+    artist: a.artist?.name || '',
+    artwork: a.cover_xl || a.cover_big || a.cover_medium || '',
+    releaseDate: a.release_date || null,
+    trackCount: a.nb_tracks || 0,
+    type: a.record_type === 'single' ? 'single' : 'album',
+    source: 'deezer',
+    providerId: String(a.id),
+  };
+}
+function mapDzTrack(t) {
+  if (!t || !t.id || !t.title) return null;
+  const art = t.album?.cover_xl || t.album?.cover_big || t.album?.cover_medium || '';
+  return {
+    id: `dz-${t.id}`,
+    title: t.title,
+    artist: t.artist?.name || '',
+    album: t.album?.title || '',
+    artwork: art,
+    preview: t.preview || '',
+    previewStandard: '',
+    quality: 'high',
+    source: 'deezer',
+    releaseDate: null,
+    duration: t.duration || 0,
+    explicit: !!t.explicit_lyrics,
+    itunesId: null,
+    deezerId: String(t.id),
+    albumId: t.album?.id ? `dz:album:${t.album.id}` : null,
+    genre: '',
+    videoOnly: false,
+    videoId: null,
+  };
+}
+function dzSearchAll(term, signal) {
+  const q = encodeURIComponent(term);
+  return Promise.all([
+    deezerJsonp(`/search/artist?q=${q}&limit=10`).then((d) => (d?.data || []).map(mapDzArtist).filter(Boolean)),
+    deezerJsonp(`/search/album?q=${q}&limit=10`).then((d) => (d?.data || []).map(mapDzAlbum).filter(Boolean)),
+    deezerJsonp(`/search?q=${q}&limit=30`).then((d) => (d?.data || []).map(mapDzTrack).filter(Boolean)),
+  ]).catch(() => [[], [], []]);
+}
+
 async function itunesSearch(term, limit = 30, signal) {
   const url = `${ITUNES}/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${Math.min(80, limit * 2)}&country=US`;
   const r = await fetch(url, { signal });
@@ -334,6 +416,7 @@ async function serverlessEntities(q, signal) {
   const jobs = names.map((n) =>
     Promise.allSettled([
       itunesSearch(n, 30, signal),
+      dzSearchAll(n, signal),
       fetch(`${ITUNES}/search?term=${encodeURIComponent(n)}&media=music&entity=musicArtist&limit=12&country=us`, { signal })
         .then((r) => r.json())
         .then((d) => (d?.results || []).map((a) => ({ id: `it:artist:${a.artistId}`, kind: 'artist', name: a.artistName || '', artwork: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb'), genre: a.primaryGenreName || '', source: 'itunes' })))
@@ -362,8 +445,14 @@ async function serverlessEntities(q, signal) {
   const al = [];
   for (const group of results) {
     if (group[0].status === 'fulfilled') tr.push(...group[0].value);
-    if (group[1].status === 'fulfilled') ar.push(...group[1].value);
-    if (group[2].status === 'fulfilled') al.push(...group[2].value);
+    if (group[1].status === 'fulfilled' && Array.isArray(group[1].value)) {
+      // [dzArtists, dzAlbums, dzTracks]
+      ar.push(...(group[1].value[0] || []));
+      al.push(...(group[1].value[1] || []));
+      tr.push(...(group[1].value[2] || []));
+    }
+    if (group[2].status === 'fulfilled') ar.push(...group[2].value);
+    if (group[3].status === 'fulfilled') al.push(...group[3].value);
   }
   // Artists: only real name matches, merged and de-duplicated.
   const artistsMap = new Map();
@@ -374,10 +463,14 @@ async function serverlessEntities(q, signal) {
     const k = normText(a.name);
     const prev = artistsMap.get(k);
     if (prev) {
-      prev.ids = { ...(prev.ids || {}), itunes: String(a.id).split(':').pop() };
+      prev.ids = { ...(prev.ids || {}), ...(a.ids || {}) };
+      if (a.source === 'deezer' && a.providerId) prev.ids.deezer = a.providerId;
       if (!prev.artwork && a.artwork) prev.artwork = a.artwork;
+      if (String(prev.id || '').startsWith('seed:') && a.source === 'deezer' && a.providerId && !prev.providerId) prev.providerId = a.providerId;
     } else {
-      artistsMap.set(k, { ...a, nameAlt: '', ids: { itunes: String(a.id).split(':').pop() }, rank: isExactName(a.name, names) ? 0 : 1 });
+      const ids = a.ids || {};
+      if (a.source === 'deezer' && a.providerId) ids.deezer = a.providerId;
+      artistsMap.set(k, { ...a, nameAlt: '', ids, rank: isExactName(a.name, names) ? 0 : 1 });
     }
   }
   const artists = [...artistsMap.values()].sort((x, y) => x.rank - y.rank).slice(0, 12);
@@ -440,6 +533,41 @@ export function searchEntities(q, signal) {
 
 async function serverlessArtistProfile(idOrName) {
   const rawId = String(idOrName || '').trim();
+  const dzm = rawId.match(/^dz:artist:(\d+)$/);
+  if (dzm) {
+    const [info, alb, top] = await Promise.all([
+      deezerJsonp(`/artist/${dzm[1]}`),
+      deezerJsonp(`/artist/${dzm[1]}/albums?limit=100`),
+      deezerJsonp(`/artist/${dzm[1]}/top?limit=50`),
+    ]);
+    if (!info || !info.id) return null;
+    const albums = [];
+    const singles = [];
+    for (const a of alb?.data || []) {
+      const e = mapDzAlbum(a);
+      if (!e) continue;
+      if (e.type === 'single') singles.push(e);
+      else albums.push(e);
+    }
+    const tracks = (top?.data || []).map(mapDzTrack).filter(Boolean);
+    return {
+      id: rawId,
+      kind: 'artist',
+      name: info.name || rawId,
+      nameAlt: '',
+      artwork: info.picture_xl || info.picture_big || '',
+      genre: '',
+      biography: null,
+      source: 'deezer',
+      ids: { deezer: String(info.id) },
+      popular: tracks.slice(0, 10),
+      tracks,
+      albums,
+      singles,
+      collaborations: [],
+      seed: false,
+    };
+  }
   const m = rawId.match(/^it:artist:(\d+)$/);
   const seedA = !m ? findSeedArtist(rawId) : null;
   const seedProf = seedA ? seedArtistProfile(seedA) : null;
@@ -506,6 +634,25 @@ export function getArtistProfile(idOrName) {
 }
 
 async function serverlessAlbum(id) {
+  const dzm = String(id || '').match(/^dz:album:(\d+)$/);
+  if (dzm) {
+    const d = await deezerJsonp(`/album/${dzm[1]}`);
+    if (!d || !d.id) return null;
+    const tracks = (d.tracks?.data || []).map(mapDzTrack).filter(Boolean);
+    return {
+      id,
+      kind: 'album',
+      title: d.title || '',
+      artist: d.artist?.name || '',
+      artwork: d.cover_xl || d.cover_big || '',
+      releaseDate: d.release_date || null,
+      trackCount: tracks.length,
+      type: d.record_type === 'single' ? 'single' : 'album',
+      source: 'deezer',
+      tracks,
+      duration: tracks.reduce((n, t) => n + (t.duration || 0), 0),
+    };
+  }
   const m = String(id || '').match(/^it:album:(\d+)$/);
   if (!m) return null;
   const data = await fetch(`${ITUNES}/lookup?id=${m[1]}&entity=song&limit=200&country=us`).then((r) => r.json());
