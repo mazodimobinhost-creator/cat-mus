@@ -322,7 +322,8 @@ function titleKey(s) {
 function scoreMatch(raw, wantTitle, wantArtist, wantDuration) {
   const out = { score: -99, artistOk: false };
   const dur = raw.duration ? raw.duration / 1000 : 0;
-  if (dur < 45) return out;
+  // Skip 30-second preview clips and snips, but keep short real tracks (skits, interludes).
+  if (dur > 0 && dur < 25) return out;
   const t = titleKey(raw.title);
   const wt = titleKey(wantTitle);
   let score = 0;
@@ -346,6 +347,15 @@ function scoreMatch(raw, wantTitle, wantArtist, wantDuration) {
       artistOk = uploader.length > 2 && (uploader.includes(wa) || wa.includes(uploader));
     } else score -= 0.5;
   } else artistOk = true;
+  // Fan channels upload as "Artist - Song" instead of using the artist's account.
+  // When the upload title itself names the wanted artist, treat it as that artist's track.
+  if (wa && !artistOk) {
+    const rt = titleKey(raw.title);
+    if (rt.includes(wa)) {
+      score += 5;
+      artistOk = true;
+    }
+  }
   if (wantDuration > 0) {
     const diff = Math.abs(dur - wantDuration);
     if (diff <= 5) score += 4;
@@ -396,7 +406,7 @@ export async function scMatch({ title, artist, duration }) {
     }
     scored.sort((x, y) => y.score - x.score);
     // Own-engine (free stream) only when the uploader is the artist or clearly the artist's channel.
-    const bestPlayable = scored.find((s) => s.artistOk && isPlayableRaw(s.raw));
+    const bestPlayable = scored.find((s) => (s.artistOk || s.score >= 8.5) && isPlayableRaw(s.raw));
     const bestAny = scored[0];
     const match = bestPlayable ? fromSc(bestPlayable.raw, { playable: true }) : null;
     const widget = !bestPlayable && bestAny ? fromSc(bestAny.raw, { playable: false }) : null;
