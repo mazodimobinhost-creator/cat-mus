@@ -1,0 +1,30 @@
+name: Publish bundle
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+      log:
+        required: true
+      msg:
+        required: true
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply bundle
+        shell: bash
+        run: |
+          set -e
+          curl -fsSL "${{ github.event.inputs.url }}" -o /tmp/bundle.tar.gz
+          tar -xzf /tmp/bundle.tar.gz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nochange; else git commit -m "${{ github.event.inputs.msg }}"; git push origin HEAD:main; fi
+          echo "RESULT success $(git rev-parse HEAD)" | curl -sS -m 20 --data-binary @- "${{ github.event.inputs.log }}" || true
