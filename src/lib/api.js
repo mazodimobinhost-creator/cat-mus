@@ -390,6 +390,147 @@ export function getArtist(name) {
   return json(`/api/artist?name=${encodeURIComponent(name || '')}`);
 }
 
+// ---------- v1.0.6: SoundCloud relay fallbacks (work even with a relay that only has /api/sc/search) ----------
+const SC_SKIP = /\b(type beat|instrumental|karaoke|reaction|mashup|mixtape|compilation|best of|podcast|slowed|sped up|nightcore|8d|bass boosted)\b|کاور|میکس ?خفن|گلچین/i;
+const REMIX_WORD = /remix|rmx|ریمیکس|ريميكس|bootleg|slowed|sped\s?up|nightcore|cover|کاور|میکس|reverb|edit/i;
+
+async function relayScSearch(term, limit = 40) {
+  const q = String(term || '').trim();
+  if (!q) return [];
+  try {
+    const d = await json(`/api/sc/search?q=${encodeURIComponent(q)}&limit=${limit}`, undefined, true);
+    return Array.isArray(d?.tracks) ? d.tracks : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Whole-word match: every word of one candidate name appears in the text. */
+function scHayHit(text, names) {
+  const tw = normText(text).split(' ').filter(Boolean);
+  if (!tw.length) return false;
+  return names.some((n) => {
+    const qw = normText(n).split(' ').filter(Boolean);
+    return qw.length > 0 && qw.every((w) => tw.includes(w));
+  });
+}
+/** Looser match for long titles: every word of a candidate name appears somewhere in the text. */
+function scTextHit(text, names) {
+  const hay = normText(text);
+  if (!hay) return false;
+  return names.some((n) => {
+    const qw = normText(n).split(' ').filter(Boolean);
+    return qw.length > 0 && qw.every((w) => hay.includes(w));
+  });
+}
+
+/** Merge SoundCloud tracks and SoundCloud artist cards into a search result (client side). */
+async function withSoundCloudEntities(data, q) {
+  if (!data) return data;
+  const already = (data.tracks || []).some((t) => t.source === 'soundcloud') && (data.artists || []).some((a) => a.source === 'soundcloud');
+  if (already) return data;
+  const names = aliasNames(q);
+  const lists = await Promise.all(names.slice(0, 2).map((n) => relayScSearch(n, 40)));
+  const sc = lists.flat();
+  if (!sc.length) return data;
+  const scOk = sc.filter((t) => t && t.title && !SC_SKIP.test(t.title) && (scTextHit(t.title, names) || scHayHit(t.uploader || t.artist || '', names)));
+  const seenIds = new Set((data.tracks || []).map((t) => t.id));
+  const seenKeys = new Set((data.tracks || []).map((t) => normKey(t.title, t.artist)));
+  const extraTracks = [];
+  for (const t of scOk) {
+    const k = normKey(t.title, t.artist);
+    if (seenIds.has(t.id) || seenKeys.has(k)) continue;
+    seenIds.add(t.id);
+    seenKeys.add(k);
+    extraTracks.push(t);
+  }
+  const artists = [...(data.artists || [])];
+  const taken = new Set(artists.flatMap((a) => [normText(a.name), normText(a.nameAlt || '')]));
+  const uploaders = new Map();
+  for (const t of scOk) {
+    const u = t.uploader || t.artist || '';
+    const nk = normText(u);
+    if (!u || !scHayHit(u, names) || taken.has(nk)) continue;
+    if (!uploaders.has(nk)) uploaders.set(nk, { id: u, kind: 'artist', name: u, nameAlt: '', artwork: t.artwork || '', genre: '', source: 'soundcloud', ids: {}, fans: 0, rank: 1 });
+  }
+  for (const a of uploaders.values()) {
+    if (artists.length >= 14) break;
+    artists.push(a);
+    taken.add(normText(a.name));
+  }
+  if (artists.length === 0 && scOk.length) {
+    const label = String(q || '').trim();
+    artists.push({ id: label, kind: 'artist', name: label, nameAlt: '', artwork: scOk[0].artwork || '', genre: '', source: 'soundcloud', ids: {}, fans: 0, rank: 1 });
+  }
+  return { ...data, artists, tracks: [...(data.tracks || []), ...extraTracks].slice(0, 80) };
+}
+
+/** Build / extend an artist profile with SoundCloud uploads (unknown artists included). */
+async function withSoundCloudArtist(base, idOrName) {
+  const raw = String(idOrName || '').trim();
+  if (!raw || /^sc:artist:\d+$/.test(raw)) return base;
+  if (base && (base.tracks || []).some((t) => t.source === 'soundcloud')) return base;
+  const names = [...new Set([raw, base?.name, base?.nameAlt, base?.nameFa, base?.nameEn, ...(base?.seed ? aliasNames(raw) : [])].filter(Boolean))];
+  const own = base?.source === 'soundcloud' || !base;
+  const scLists = await Promise.all([raw, ...(base?.name ? [base.name] : [])].slice(0, 2).map((n) => relayScSearch(n, 50)));
+  const scAll = scLists.flat().filter((t) => t && t.title && !SC_SKIP.test(t.title));
+  const seenSc = new Set();
+  const scUnique = [];
+  for (const t of scAll) {
+    if (seenSc.has(t.id)) continue;
+    seenSc.add(t.id);
+    scUnique.push(t);
+  }
+  const byUser = scUnique.filter((t) => scHayHit(t.uploader || t.artist || '', names));
+  const byTitle = scUnique.filter((t) => scTextHit(t.title || '', names));
+  let scTracks = own ? (byUser.length ? byUser : byTitle) : [...byUser, ...byTitle];
+  if (own && byUser.length) {
+    // Own channel found: also keep the tracks it uploaded that the search returned without the name.
+    const uploaders = new Set(byUser.map((t) => t.uploader || t.artist || ''));
+    const extra = scUnique.filter((t) => uploaders.has(t.uploader || t.artist || ''));
+    const seen = new Set();
+    scTracks = [...byUser, ...extra].filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+  }
+  if (!base && !scTracks.length) return null;
+  const merged = [...(base?.tracks || [])];
+  const seenIds = new Set(merged.map((t) => t.id));
+  const seenKeys = new Set(merged.map((t) => normKey(t.playTitle || t.title, t.playArtist || t.artist)));
+  for (const t of scTracks) {
+    const k = normKey(t.title, t.artist);
+    if (seenIds.has(t.id) || seenKeys.has(k)) continue;
+    seenIds.add(t.id);
+    seenKeys.add(k);
+    merged.push(t);
+  }
+  if (!base) {
+    return {
+      id: raw,
+      kind: 'artist',
+      name: raw,
+      nameAlt: '',
+      artwork: scTracks.find((t) => t.artwork)?.artwork || '',
+      genre: '',
+      biography: null,
+      source: 'soundcloud',
+      ids: {},
+      popular: scTracks.slice(0, 10),
+      tracks: merged.slice(0, 220),
+      albums: [],
+      singles: [],
+      collaborations: [],
+      seed: false,
+    };
+  }
+  const baseIds = new Set((base.popular || []).map((t) => t.id));
+  const popular = [...(base.popular || []), ...scTracks.filter((t) => !baseIds.has(t.id))].slice(0, 10);
+  return {
+    ...base,
+    artwork: base.artwork || scTracks.find((t) => t.artwork)?.artwork || '',
+    popular,
+    tracks: merged.slice(0, 220),
+  };
+}
+
 // ---------- 1.0.3: entities (artists / albums / categorized search) + audio asset resolution ----------
 function absolutePlayback(a) {
   if (!a) return null;
@@ -531,7 +672,9 @@ export function searchEntities(q, signal) {
   const cached = cacheGet(key, 15 * 60 * 1000);
   if (cached) return Promise.resolve(cached);
   if (serverlessMode()) return serverlessEntities(q, signal).then((d) => cacheSet(key, d));
-  return json(`/api/search/entities?q=${encodeURIComponent(q)}`, { signal }).then((d) => cacheSet(key, d));
+  return json(`/api/search/entities?q=${encodeURIComponent(q)}`, { signal })
+    .then((d) => withSoundCloudEntities(d, q))
+    .then((d) => cacheSet(key, d));
 }
 
 async function serverlessArtistProfile(idOrName) {
@@ -632,8 +775,14 @@ export function getArtistProfile(idOrName) {
   const key = `artist:${String(idOrName || '').toLowerCase()}`;
   const cached = cacheGet(key, 24 * 60 * 60 * 1000);
   if (cached) return Promise.resolve(cached);
-  const run = serverlessMode() ? serverlessArtistProfile(idOrName) : json(`/api/artists/${encodeURIComponent(idOrName || '')}`);
-  return run.then((d) => (d && d.id ? cacheSet(key, d) : d));
+  if (serverlessMode()) return serverlessArtistProfile(idOrName).then((d) => (d && d.id ? cacheSet(key, d) : d));
+  const run = json(`/api/artists/${encodeURIComponent(idOrName || '')}`).catch((e) => {
+    if (e && e.status === 404) return null;
+    throw e;
+  });
+  return run
+    .then((d) => withSoundCloudArtist(d, idOrName))
+    .then((d) => (d && d.id ? cacheSet(key, d) : d));
 }
 
 async function serverlessAlbum(id) {
@@ -734,7 +883,38 @@ export async function previewForTrack(track) {
 
 export function searchRemixes(q, signal) {
   if (serverlessMode()) return itunesRemixes(q, signal).then((tracks) => ({ query: q, tracks }));
-  return json(`/api/remixes?q=${encodeURIComponent(q)}`, { signal });
+  return json(`/api/remixes?q=${encodeURIComponent(q)}`, { signal })
+    .catch(() => ({ query: q, tracks: [] }))
+    .then(async (d) => {
+      const base = Array.isArray(d?.tracks) ? d.tracks : [];
+      if (base.some((t) => t.source === 'soundcloud')) return { ...d, tracks: base };
+      // Old relay without SoundCloud remixes: add them from the relay's SoundCloud search.
+      const names = aliasNames(q);
+      const terms = [`${q} remix`, `${q} ریمیکس`];
+      const lists = await Promise.all(terms.map((t) => relayScSearch(t, 30)));
+      const sc = lists.flat().filter((t) => t && t.title && !SC_SKIP.test(t.title) && REMIX_WORD.test(`${t.title} ${t.album || ''}`));
+      const qWords = cleanText(q).split(' ').filter((w) => w.length >= 3);
+      const scOk = sc.filter((t) => {
+        const hay = `${cleanText(t.title)} ${cleanText(t.artist)} ${cleanText(t.uploader || '')}`;
+        if (/ریمیکس|remix/i.test(q)) return REMIX_WORD.test(t.title) && (qWords.length ? qWords.every((w) => hay.includes(w)) : true);
+        return scTextHit(`${t.title} ${t.uploader || t.artist || ''}`, names) || !qWords.length || qWords.some((w) => hay.includes(w));
+      });
+      const seen = new Set();
+      const out = [];
+      for (const t of [...scOk, ...base]) {
+        if (!t) continue;
+        const k = remixDedupeKey(t.title, t.artist);
+        if (seen.has(t.id) || seen.has(k)) continue;
+        seen.add(t.id);
+        seen.add(k);
+        out.push(t);
+      }
+      return { ...d, query: q, tracks: out.slice(0, 42) };
+    });
+}
+function remixDedupeKey(title, artist) {
+  const cut = (s) => cleanText(String(s || '').replace(/remix|rmx|ریمیکس|ريميكس|bootleg|slowed|sped\s?up|nightcore|cover|کاور|edit/gi, ' '));
+  return `${cut(title)}|${cut(artist)}`;
 }
 function needsServer() {
   return Promise.reject(serverNeededError());
