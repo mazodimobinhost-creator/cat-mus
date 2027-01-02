@@ -176,7 +176,7 @@ export default function SettingsModal() {
                   <strong>{t('st.canvas')}</strong>
                   <span>{t('st.canvasSub')}</span>
                 </span>
-                <Toggle on={settings.canvas !== false} onChange={(v) => updateSettings({ canvas: v })} label={t('st.canvas')} />
+                <Toggle on={settings.canvasExplicit === true} onChange={(v) => updateSettings({ canvas: v, canvasExplicit: v })} label={t('st.canvas')} />
               </div>
               <Row icon={Gauge} label={t('st.playback')} sub={t('set.playback')} testid="st-playback" onClick={() => setPage('playback')} />
               <div className="st-row st-row--toggle">

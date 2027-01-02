@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Heart, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Video, Volume2, VolumeX, ListMusic, Headphones, X, Radio, Cloud, Mic2, ChevronDown, Sparkles, Speaker } from 'lucide-react';
+import { Heart, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Video, Volume2, VolumeX, ListMusic, Headphones, X, Radio, Cloud, Mic2, ChevronDown, Sparkles, MoreHorizontal } from 'lucide-react';
 import { usePlayer } from '../lib/store.jsx';
-import { formatTime, cls, num, heroBg } from '../lib/utils.js';
+import { formatTime, cls, num } from '../lib/utils.js';
 import Range from './Range.jsx';
 import VideoSlot from './VideoSlot.jsx';
 import QueueList from './QueueList.jsx';
@@ -10,26 +10,30 @@ import Visualizer from './Visualizer.jsx';
 import CatPlaceholder from './CatPlaceholder.jsx';
 import Canvas from './Canvas.jsx';
 
-/** Full-screen player — Spotify-iOS style: cover gradient, centered art, title + artist, heart,
- *  thin progress with times (always LTR: elapsed left, total right), shuffle / prev / white round
- *  pause / next / repeat, "Devices Available" line. The header shows the track's OWN context
- *  (Now Playing + album), never a search label. No follow button on track screens. */
+/** Full-screen player — clean Spotify-iOS layout (v1.0.6):
+ *  dark toned background with a strong scrim, sharp framed cover (visualizer sits behind the cover),
+ *  one title/artist row with one heart, seek bar with elapsed and total, centered transport row,
+ *  and a plain icon+label action row (Queue, Remixes, Music video). Lyrics, Radio, Mute and
+ *  Video/Audio live in the single overflow menu at the top. No volume slider, no fake devices row. */
 export default function NowPlaying() {
   const p = usePlayer();
-  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, t, serverless, previewOnly, openArtist, setRemixTrack, settings } = p;
+  const { state, currentTrack: track, queue, pos, togglePlay, next, prev, seek, toggleMute, toggleShuffle, cycleRepeat, toggleLike, isLiked, setNowPlayingOpen, setMode, startRadio, stopRadio, t, serverless, previewOnly, openArtist, setRemixTrack, settings } = p;
   const { isPlaying, currentTime, duration, volume, muted, shuffle, repeat, mode, radio } = state;
   const [queueTab, setQueueTab] = useState(false);
   const [lyricsTab, setLyricsTab] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [dragDy, setDragDy] = useState(0);
   const dragRef = useRef({ y: 0, active: false, t: 0 });
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') setNowPlayingOpen(false);
+      if (e.key !== 'Escape') return;
+      if (menuOpen) setMenuOpen(false);
+      else setNowPlayingOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [setNowPlayingOpen]);
+  }, [setNowPlayingOpen, menuOpen]);
 
   if (!track) return null;
   const liked = isLiked(track.id);
@@ -46,11 +50,11 @@ export default function NowPlaying() {
   // The track's own context: its album (or "Now Playing"), never the search query label.
   const contextMain = track.album && track.album !== 'SoundCloud' ? track.album : t('np.now');
   const contextSub = track.scStream ? t('np.sc') : t('np.now');
-  // Canvas: full-screen loop instead of the static cover (video / SoundCloud slot keeps the slot).
-  const canvasOn = settings?.canvas !== false && !slotOn;
+  // Canvas loop is opt-in (Settings -> Canvas). Off by default so the cover stays sharp and readable.
+  const canvasOn = settings?.canvas === true && settings?.canvasExplicit === true && !slotOn;
 
   const onTouchStart = (e) => {
-    if (e.target.closest && e.target.closest('.np-lyrics-col, .np-queue, .queue-panel, .range, input, textarea, select')) {
+    if (e.target.closest && e.target.closest('.np-lyrics-col, .np-queue, .queue-panel, .range, input, textarea, select, .npv-menu, .npv-more-wrap')) {
       dragRef.current.active = false;
       return;
     }
@@ -73,13 +77,28 @@ export default function NowPlaying() {
     if (dy > 90 || quick) setNowPlayingOpen(false);
   };
 
+  const menuItem = (key, Icon, label, onClick, on = false) => (
+    <button
+      key={key}
+      type="button"
+      className={cls('npv-menu-item', on && 'is-on')}
+      onClick={() => {
+        setMenuOpen(false);
+        onClick();
+      }}
+    >
+      <Icon size={16} />
+      <span>{label}</span>
+    </button>
+  );
+
   return (
     <div
       className={cls('np np3', dragDy > 0 && 'is-dragging', canvasOn && 'has-canvas')}
       role="dialog"
       aria-modal="true"
       aria-label={t('np.title')}
-      style={{ background: heroBg(`${shownArtist}|${shownTitle}`), transform: dragDy ? `translateY(${dragDy}px)` : undefined }}
+      style={{ transform: dragDy ? `translateY(${dragDy}px)` : undefined }}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
@@ -96,9 +115,30 @@ export default function NowPlaying() {
           <span>{slotOn ? (videoOn ? t('np.video') : t('np.sc')) : t('np.now')}</span>
           {(slotOn ? track.album : contextMain) && <span className="np-head-sub">{slotOn ? track.album || contextSub : contextMain}</span>}
         </div>
-        <button type="button" className={cls('icon-btn', liked && 'is-liked')} onClick={() => toggleLike(track)} aria-label={liked ? t('np.unlike') : t('np.like')}>
-          <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
-        </button>
+        <div className="npv-more-wrap">
+          <button
+            type="button"
+            className={cls('icon-btn npv-more', menuOpen && 'is-on')}
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label={t('np.more')}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            data-testid="np-more"
+          >
+            <MoreHorizontal size={22} />
+          </button>
+          {menuOpen && (
+            <>
+              <button type="button" className="npv-menu-scrim" aria-label={t('c.close')} onClick={() => setMenuOpen(false)} />
+              <div className="npv-menu" role="menu">
+                {!serverless && menuItem('lyrics', Mic2, t('np.fullLyrics'), () => setLyricsTab((v) => !v), lyricsTab)}
+                {!serverless && menuItem('radio', Radio, radio ? t('pb.radioOn') : t('pb.radio'), () => (radio ? stopRadio() : startRadio(queue.map((q) => q.track), pos, t('pb.radio'))), radio)}
+                {canToggleMode && menuItem('video', videoOn ? Headphones : Video, videoOn ? t('np.toAudio') : t('np.toVideo'), () => setMode(videoOn ? 'audio' : 'video'), videoOn)}
+                {menuItem('mute', muted || volume === 0 ? VolumeX : Volume2, muted || volume === 0 ? t('pb.unmute') : t('pb.mute'), toggleMute, muted || volume === 0)}
+              </div>
+            </>
+          )}
+        </div>
       </header>
 
       <div className="np-body">
@@ -108,7 +148,12 @@ export default function NowPlaying() {
               {slotOn ? (
                 <VideoSlot variant="full" />
               ) : hasArt ? (
-                <img key={shownTitle} className="np-art" src={art} alt={`${shownTitle} — ${shownArtist}`} draggable="false" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
+                <>
+                  <img key={shownTitle} className="np-art" src={art} alt={`${shownTitle} — ${shownArtist}`} draggable="false" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
+                  <div className="npv-viz" aria-hidden="true">
+                    <Visualizer height={52} />
+                  </div>
+                </>
               ) : (
                 <div className="np-art np-art--ph">
                   <CatPlaceholder size={190} />
@@ -146,26 +191,28 @@ export default function NowPlaying() {
                   )}
                 </div>
                 <button type="button" className={cls('npv-heart', liked && 'is-liked')} onClick={() => toggleLike(track)} aria-label={liked ? t('np.unlike') : t('np.like')}>
-                  <Heart size={26} fill={liked ? 'currentColor' : 'none'} />
+                  <Heart size={24} fill={liked ? 'currentColor' : 'none'} />
                 </button>
               </div>
-              <div className="npv-badges">
-                {previewOnly && (
-                  <span className="badge-preview badge-preview--np" title={t('pb.preview30Hint')}>
-                    {t('pb.preview30')}
-                  </span>
-                )}
-                {track.scStream && (
-                  <span className="npv-chip npv-chip--full" title={`${track.scStream.quality || ''} · ${track.scStream.license || ''}`}>
-                    <Cloud size={13} /> {t('pb.fullTrack') || 'Full track'}
-                  </span>
-                )}
-                {slotOn && (
-                  <span className="npv-chip">
-                    <Cloud size={13} /> {t('np.scChip')}
-                  </span>
-                )}
-              </div>
+              {(previewOnly || track.scStream || slotOn) && (
+                <div className="npv-badges">
+                  {previewOnly && (
+                    <span className="badge-preview badge-preview--np" title={t('pb.preview30Hint')}>
+                      {t('pb.preview30')}
+                    </span>
+                  )}
+                  {track.scStream && (
+                    <span className="npv-chip npv-chip--full" title={`${track.scStream.quality || ''} · ${track.scStream.license || ''}`}>
+                      <Cloud size={13} /> {t('pb.fullTrack') || 'Full track'}
+                    </span>
+                  )}
+                  {slotOn && (
+                    <span className="npv-chip">
+                      <Cloud size={13} /> {t('np.scChip')}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {videoOn && state.video.status === 'on' && state.video.title && (
@@ -178,10 +225,6 @@ export default function NowPlaying() {
               </div>
             )}
 
-            <div className="np-viz" aria-hidden="true">
-              <Visualizer height={44} />
-            </div>
-
             <div className="np-progress npv-progress" dir="ltr">
               <Range className="range--seek" value={currentTime} max={total || 100} step={0.5} onChange={seek} ariaLabel={t('pb.seek')} disabled={!total} />
               <div className="np-times npv-times" dir="ltr">
@@ -192,16 +235,16 @@ export default function NowPlaying() {
 
             <div className="np-controls npv-controls">
               <button type="button" className={cls('icon-btn np-ctrl npv-shuffle', shuffle && 'is-active')} onClick={toggleShuffle} aria-label={shuffle ? t('pb.shuffleOn') : t('pb.shuffleOff')} title={shuffle ? t('pb.shuffleOn') : t('pb.shuffleOff')}>
-                <Shuffle size={24} />
+                <Shuffle size={22} />
               </button>
               <button type="button" className="icon-btn np-ctrl npv-skip" onClick={prev} aria-label={t('pb.prev')} title={t('pb.prev')}>
-                <SkipBack size={34} className="flip-rtl" fill="currentColor" />
+                <SkipBack size={32} className="flip-rtl" fill="currentColor" />
               </button>
               <button type="button" className="play-btn play-btn--lg npv-play" onClick={togglePlay} aria-label={isPlaying ? t('pb.stop') : t('pb.play')} data-testid="np-play">
-                {isPlaying ? <Pause size={30} fill="currentColor" /> : <Play size={30} fill="currentColor" className="flip-rtl npv-play-icon" />}
+                {isPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" className="flip-rtl npv-play-icon" />}
               </button>
               <button type="button" className="icon-btn np-ctrl npv-skip" onClick={next} aria-label={t('pb.next')} title={t('pb.next')}>
-                <SkipForward size={34} className="flip-rtl" fill="currentColor" />
+                <SkipForward size={32} className="flip-rtl" fill="currentColor" />
               </button>
               <button
                 type="button"
@@ -210,53 +253,28 @@ export default function NowPlaying() {
                 aria-label={repeat === 'off' ? t('pb.repeatOff') : repeat === 'all' ? t('pb.repeatAll') : t('pb.repeatOne')}
                 title={repeat === 'off' ? t('pb.repeatOff') : repeat === 'all' ? t('pb.repeatAll') : t('pb.repeatOne')}
               >
-                {repeat === 'one' ? <Repeat1 size={24} /> : <Repeat size={24} />}
+                {repeat === 'one' ? <Repeat1 size={22} /> : <Repeat size={22} />}
               </button>
             </div>
 
             <div className="npv-actions">
-              {!serverless && (
-                <button type="button" className={cls('npv-pill', lyricsTab && 'is-on')} onClick={() => setLyricsTab((v) => !v)} title={t('np.fullLyrics')}>
-                  <Mic2 size={15} />
-                  <span>{t('np.fullLyrics')}</span>
-                </button>
-              )}
-              <button type="button" className={cls('npv-pill', queueTab && 'is-on')} onClick={() => setQueueTab((v) => !v)}>
-                <ListMusic size={16} />
+              <button type="button" className={cls('npv-action', queueTab && 'is-on')} onClick={() => setQueueTab((v) => !v)} data-testid="np-queue-btn">
+                <ListMusic size={18} />
                 <span>
                   {t('np.queue')}
                   {upcoming > 0 ? ` (${num(upcoming)})` : ''}
                 </span>
               </button>
-              <button type="button" className="npv-pill" onClick={() => setRemixTrack(track)} title={t('remix.title')}>
-                <Sparkles size={15} />
+              <button type="button" className="npv-action" onClick={() => setRemixTrack(track)} title={t('remix.title')} data-testid="np-remix-btn">
+                <Sparkles size={18} />
                 <span>{t('remix.menu')}</span>
               </button>
               {canToggleMode && (
-                <button type="button" className={cls('npv-pill', videoOn && 'is-on')} onClick={() => setMode(videoOn ? 'audio' : 'video')} title={videoOn ? t('pb.videoOn') : serverless ? t('sa.videoExternal') : t('pb.videoOff')}>
-                  {videoOn ? <Headphones size={15} /> : <Video size={15} />}
+                <button type="button" className={cls('npv-action', videoOn && 'is-on')} onClick={() => setMode(videoOn ? 'audio' : 'video')} title={videoOn ? t('pb.videoOn') : serverless ? t('sa.videoExternal') : t('pb.videoOff')} data-testid="np-video-btn">
+                  {videoOn ? <Headphones size={18} /> : <Video size={18} />}
                   <span>{videoOn ? t('np.toAudio') : t('np.toVideo')}</span>
                 </button>
               )}
-              {!serverless && (
-                <button type="button" className={cls('npv-pill', radio && 'is-on')} onClick={() => (radio ? stopRadio() : startRadio(queue.map((q) => q.track), pos, t('pb.radio')))} title={radio ? t('pb.radioOn') : t('pb.radioOff')}>
-                  <Radio size={15} />
-                  <span>{radio ? t('pb.radioOn') : t('pb.radio')}</span>
-                </button>
-              )}
-            </div>
-
-            <div className="np-extra npv-extra">
-              <div className="np-volume">
-                <button type="button" className="icon-btn" onClick={toggleMute} aria-label={muted ? t('pb.unmute') : t('pb.mute')}>
-                  {muted || volume === 0 ? <VolumeX size={19} /> : <Volume2 size={19} />}
-                </button>
-                <Range className="range--vol" value={muted ? 0 : volume * 100} max={100} step={1} onChange={(v) => setVolume(v / 100)} ariaLabel={t('pb.volume')} />
-              </div>
-              <div className="npv-devices">
-                <Speaker size={14} />
-                <span>{t('np.devices')}</span>
-              </div>
             </div>
           </div>
           {!serverless && lyricsTab && (

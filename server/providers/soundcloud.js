@@ -178,6 +178,143 @@ export async function scSearch(q, limit = 24) {
 }
 
 const NOISE = /\b(official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|explicit|remaster(ed)?|full song|prod\.?|by)\b/gi;
+
+// ---------- SoundCloud users (artist pages for artists that are not in the seed / iTunes / Deezer) ----------
+const scNorm = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[\u064A\u0649]/g, '\u06CC')
+    .replace(/\u0643/g, '\u06A9')
+    .replace(/[\u2019'`]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** True when every word of one candidate name is a whole word in the text. */
+function scNameHit(text, candidates) {
+  const hay = scNorm(text);
+  if (!hay) return false;
+  const hw = hay.split(' ').filter(Boolean);
+  return candidates.some((c) => {
+    const words = scNorm(c).split(' ').filter(Boolean);
+    return words.length > 0 && words.every((w) => hw.includes(w));
+  });
+}
+
+/** SoundCloud user search: [{ id, username, fullName, permalinkUrl, avatarUrl, followers }]. */
+export async function scSearchUsers(q, limit = 8) {
+  const query = String(q || '').trim().slice(0, 120);
+  if (!query) return [];
+  const key = `users:${query.toLowerCase()}|${limit}`;
+  const hit = searchCache.get(key);
+  if (hit && Date.now() - hit.at < TTL) return hit.users;
+  try {
+    const data = await scGet(`/search/users?q=${encodeURIComponent(query)}&limit=${Math.min(25, Math.max(1, limit))}&app_locale=en`);
+    const users = (data?.collection || [])
+      .filter((u) => u && u.id && u.username)
+      .map((u) => ({
+        id: u.id,
+        username: u.username,
+        fullName: u.full_name || '',
+        permalinkUrl: u.permalink_url || '',
+        avatarUrl: upscaleArt(u.avatar_url) || '',
+        followers: u.followers_count || 0,
+      }));
+    cacheSet(searchCache, key, { at: Date.now(), users });
+    return users;
+  } catch (e) {
+    console.warn('[soundcloud] user search failed:', e.message);
+    return [];
+  }
+}
+
+/** Raw user profile + uploads (up to `limit` playable tracks). */
+export async function scUser(userId, limit = 100) {
+  const id = String(userId || '').replace(/^sc:artist:/, '');
+  if (!/^\d+$/.test(id)) return null;
+  try {
+    const [u, tr] = await Promise.all([
+      scGet(`/users/${id}`).catch(() => null),
+      scGet(`/users/${id}/tracks?limit=${Math.min(100, Math.max(1, limit))}&app_locale=en`).catch(() => null),
+    ]);
+    if (!u || !u.id) return null;
+    const tracks = (tr?.collection || []).map((r) => fromSc(r)).filter(Boolean);
+    return {
+      user: {
+        id: u.id,
+        username: u.username || '',
+        fullName: u.full_name || '',
+        permalinkUrl: u.permalink_url || '',
+        avatarUrl: upscaleArt(u.avatar_url) || '',
+        followers: u.followers_count || 0,
+      },
+      tracks,
+    };
+  } catch (e) {
+    console.warn('[soundcloud] user fetch failed:', e.message);
+    return null;
+  }
+}
+
+const SC_JUNK = /\b(type beat|instrumental|karaoke|reaction|mashup|mixtape|compilation|best of|podcast|slowed|sped up|nightcore|8d|bass boosted|cover)\b|کاور|میکس ?خفن|تک ?آهنگ|گلچین/i;
+
+/**
+ * Best SoundCloud artist for a name (Persian or Latin): searches users in every alias, picks the
+ * user whose name matches and who has real uploads, and falls back to matching track uploads.
+ * Returns { user, tracks } or null when SoundCloud has nothing.
+ */
+export async function scArtist(name, { aliases = [] } = {}) {
+  const terms = [];
+  for (const v of [name, ...aliases]) {
+    const s = String(v || '').trim();
+    if (s && !terms.some((x) => x.toLowerCase() === s.toLowerCase())) terms.push(s);
+  }
+  if (!terms.length) return null;
+  const users = new Map();
+  for (const t of terms.slice(0, 3)) {
+    for (const u of await scSearchUsers(t, 10)) {
+      if (scNameHit(u.username, terms) || (u.fullName && scNameHit(u.fullName, terms))) {
+        const prev = users.get(u.id);
+        if (!prev || (u.followers || 0) > (prev.followers || 0)) users.set(u.id, u);
+      }
+    }
+  }
+  const ranked = [...users.values()].sort((a, b) => (b.followers || 0) - (a.followers || 0)).slice(0, 3);
+  let best = null;
+  for (const u of ranked) {
+    const prof = await scUser(u.id, 100);
+    if (!prof || !prof.tracks.length) continue;
+    const owned = prof.tracks.filter((t) => scNameHit(t.artist, terms) || scNameHit(t.uploader || '', terms) || scNameHit(t.title, terms) || !SC_JUNK.test(t.title)).length;
+    const score = prof.tracks.length * 2 + owned + Math.log10(Math.max(10, u.followers || 0));
+    if (!best || score > best.score) best = { score, user: prof.user, tracks: prof.tracks };
+  }
+  if (best) return { user: best.user, tracks: best.tracks };
+  // Fallback: uploads that mention the artist in the title or come from a matching uploader.
+  const seen = new Set();
+  const tracks = [];
+  for (const t of terms.slice(0, 2)) {
+    const list = await scSearch(t, 40).catch(() => []);
+    for (const tr of list) {
+      if (!tr || seen.has(tr.id)) continue;
+      const byUser = scNameHit(tr.uploader || tr.artist, terms);
+      const byTitle = scNameHit(tr.title, terms) && !SC_JUNK.test(tr.title);
+      if (!byUser && !byTitle) continue;
+      seen.add(tr.id);
+      tracks.push(tr);
+    }
+  }
+  if (!tracks.length) return null;
+  const counts = new Map();
+  for (const t of tracks) counts.set(t.artist, (counts.get(t.artist) || 0) + 1);
+  const topUploader = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  const matchedUser = [...users.values()].find((u) => u.username === topUploader) || null;
+  const user = matchedUser
+    ? { id: matchedUser.id, username: matchedUser.username, fullName: matchedUser.fullName, permalinkUrl: matchedUser.permalinkUrl, avatarUrl: matchedUser.avatarUrl, followers: matchedUser.followers }
+    : { id: '', username: topUploader || terms[0], fullName: '', permalinkUrl: '', avatarUrl: '', followers: 0 };
+  return { user, tracks };
+}
 function titleKey(s) {
   return cleanText(String(s || '').replace(NOISE, ' '));
 }

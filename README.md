@@ -5,14 +5,21 @@ A no-login music player with a Spotify-style look: search, 30-second previews, t
 ## Live
 
 - Play now (phone or computer, no install, no server): <https://mazodimobinhost-creator.github.io/cat-mus/>
-- Android app (APK): <https://github.com/mazodimobinhost-creator/cat-mus/releases/latest/download/cat-music-v1.0.2.apk>
+- Android app (APK): <https://github.com/mazodimobinhost-creator/cat-mus/releases/download/v1.0.6/cat-music-v1.0.6.apk>
 - Source code and the single-file build: <https://github.com/mazodimobinhost-creator/cat-mus>
 
-The live site is the single-file `cat-music.html` (published as `docs/index.html` on GitHub Pages). It runs without a server: search, 30-second previews, playlists, likes, history, local files, themes and both languages. Trending, moods, the made-for-you mix, radio, full remixes, lyrics, link playback, in-app video and accounts need the Node server; the app says so in its banner.
+The live site is the single-file `cat-music.html` (published as `docs/index.html` on GitHub Pages). It has a default relay baked in (`https://repo-two-tawny-61.vercel.app`), so search, full audio, artist pages and remixes work without typing any address; the relay can be changed in Settings → Server. Without internet, search, playlists, likes, history, local files, themes and both languages still work.
 
 ## Android app (APK)
 
-**What is new in 1.0.2**
+**What is new in 1.0.6**
+
+- Now Playing cleanup: dark toned background with a strong scrim, sharp framed cover (the visualizer sits behind the cover), one heart in the title row, seek bar with elapsed/total times, centered transport row (shuffle, previous, big play/pause, next, repeat), and a plain icon+label action row (Queue, Remixes, Music video). The fake "Devices Available" row, the stray volume slider and the duplicate heart are gone. Lyrics, Radio, Mute and Video/Audio are in the top overflow menu. The full-screen canvas is now opt-in in Settings → Canvas.
+- Artists and songs cover unknown artists too: when an artist is not in the bundled catalog or on iTunes/Deezer, the relay builds the artist page from SoundCloud users and uploads (all tracks of that artist). Remixes come from iTunes, Deezer, YouTube and SoundCloud. Search finds SoundCloud artists and their tracks, so unknown Iranian rappers and remixes get an artist page and playable tracks. Tested: رضا پیشرو, Reza Pishro, هیچکس, امیر تتلو, ریمیکس, Kelavi_Beats, Saren Babaei, Kambalad.
+- Bundled catalog expanded to 131 artists / 166 albums / 430 tracks: Iranian rappers (Reza Pishro, Hichkas, Zedbazi, Bahram, Yas, Sijal, Shapur, Tohi, Erfan, Yasin, Amir Tataloo, Fadaei, Quf, Hoodadk4sh, Ali Sorena, Putak, Sohrab MJ, Alireza JJ, Mehrad Hidden, Rap Farsi), Iranian pop, remix artists (Remix Taha), foreign rappers (2Pac, Biggie, 50 Cent, Snoop Dogg, Dr. Dre, Jay-Z, Nas, Lil Wayne, Nicki Minaj, Future, J. Cole, Juice WRLD, XXXTentacion, Central Cee, Cardi B, Megan Thee Stallion, Doja Cat, 21 Savage, Lil Baby, Pop Smoke, Playboi Carti) and pop/DJ/remix artists (Lady Gaga, Katy Perry, Miley Cyrus, Justin Timberlake, Shawn Mendes, Camila Cabello, Olivia Rodrigo, Sabrina Carpenter, SZA, David Guetta, Calvin Harris, Marshmello, Alan Walker, Avicii, Kygo, The Chainsmokers, DJ Snake, Martin Garrix, Tiësto, Major Lazer, Skrillex, Zedd) with Persian and English names.
+- The relay `https://repo-two-tawny-61.vercel.app` is baked in as both the default relay and the default server address for the single-file web build and the APK; it is still overridable in Settings → Server or at build time with `CAT_RELAY_URL`.
+
+**What was new in 1.0.2**
 
 - Search results are filtered to real matches (matching artist or title). "See all" shows the full list and "More full tracks from SoundCloud" adds SoundCloud results.
 - Artist pages: tap any artist name (search results, cards, Now Playing) to open that artist's own track list, most popular first (`/api/artist`).

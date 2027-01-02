@@ -21,6 +21,9 @@ export function getApiBase() {
   } catch {
     /* ignore */
   }
+  // Single-file build / Android APK: the baked relay is also the default server address,
+  // so search, artist pages, remixes and full tracks work out of the box.
+  if (SINGLE_BUILD) return bakedRelay().replace(/\/+$/, '');
   return '';
 }
 export function setApiBase(value) {

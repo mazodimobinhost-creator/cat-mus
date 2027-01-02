@@ -3,7 +3,7 @@
 // merged and de-duplicated by artist / album id, and only real matches are kept (no filler rows).
 import * as itunes from './providers/itunes.js';
 import * as deezer from './providers/deezer.js';
-import { scSearch } from './providers/soundcloud.js';
+import { scSearch, scSearchUsers } from './providers/soundcloud.js';
 import { searchAll, normKey } from './catalog.js';
 import { seedSearch, aliasNames, normText, tokenMatch } from './seedCatalog.js';
 import { saveEntity } from './catalogStore.js';
@@ -54,7 +54,8 @@ export async function searchEntities(q, { limit = 40 } = {}) {
       itunes.searchArtists(n, 10).catch(() => []),
       deezer.searchAlbums(n, 10).catch(() => []),
       itunes.searchAlbums(n, 10).catch(() => []),
-      scSearch(n, 8).catch(() => [])
+      scSearch(n, 20).catch(() => []),
+      scSearchUsers(n, 8).catch(() => [])
     );
   }
   const settled = await Promise.allSettled(jobs);
@@ -64,15 +65,17 @@ export async function searchEntities(q, { limit = 40 } = {}) {
   const dzAlbums = [];
   const itAlbums = [];
   const scTracks = [];
+  const scUsers = [];
   settled.forEach((r, i) => {
     if (r.status !== 'fulfilled') return;
-    const k = i % 6;
+    const k = i % 7;
     if (k === 0) trackLists.push(r.value || []);
     else if (k === 1) dzArtists.push(...(r.value || []));
     else if (k === 2) itArtists.push(...(r.value || []));
     else if (k === 3) dzAlbums.push(...(r.value || []));
     else if (k === 4) itAlbums.push(...(r.value || []));
-    else scTracks.push(...(r.value || []));
+    else if (k === 5) scTracks.push(...(r.value || []));
+    else scUsers.push(...(r.value || []));
   });
 
   // Seed catalog: works in both scripts, even if every provider is slow or blocked.
@@ -121,6 +124,61 @@ export async function searchEntities(q, { limit = 40 } = {}) {
         ids,
         fans: a.fans || 0,
         rank: isExact(a.name, names) ? 0 : 1,
+      });
+    }
+  }
+  // SoundCloud users whose name really is the query (whole-word match, not a substring look-alike).
+  const scUserHit = (text) => {
+    const tw = normText(text).split(' ').filter(Boolean);
+    if (!tw.length) return false;
+    return names.some((n) => {
+      const qw = normText(n).split(' ').filter(Boolean);
+      return qw.length > 0 && qw.every((w) => tw.includes(w));
+    });
+  };
+  for (const u of scUsers) {
+    if (!u || !u.username) continue;
+    if (!scUserHit(u.username) && !(u.fullName && scUserHit(u.fullName))) continue;
+    if ((u.followers || 0) < 30 && !isExact(u.username, names)) continue;
+    const nk = normText(u.username);
+    let target = null;
+    for (const x of artistsMap.values()) {
+      if (normText(x.name) === nk || normText(x.nameAlt || '') === nk) { target = x; break; }
+    }
+    if (target) {
+      if (!target.artwork && u.avatarUrl) target.artwork = u.avatarUrl;
+      if (u.followers && !target.fans) target.fans = u.followers;
+    } else {
+      artistsMap.set(nk, {
+        id: `sc:artist:${u.id}`,
+        kind: 'artist',
+        name: u.username,
+        nameAlt: '',
+        artwork: u.avatarUrl || '',
+        genre: '',
+        source: 'soundcloud',
+        ids: {},
+        fans: u.followers || 0,
+        rank: isExact(u.username, names) ? 0 : 1,
+      });
+    }
+  }
+  // No artist entity at all, but SoundCloud has matching tracks: still give the artist a page.
+  if (artistsMap.size === 0 && scTracks.length > 0) {
+    const namesHit = (t) => matchesAny(t.title || '', names) || matchesAny(t.uploader || t.artist || '', names);
+    if (scTracks.some(namesHit) || names.some((n) => tokenMatch(n, scTracks[0]?.title || ''))) {
+      const label = query;
+      artistsMap.set(normText(label), {
+        id: label,
+        kind: 'artist',
+        name: label,
+        nameAlt: '',
+        artwork: scTracks.find((t) => t.artwork)?.artwork || '',
+        genre: '',
+        source: 'soundcloud',
+        ids: {},
+        fans: 0,
+        rank: 1,
       });
     }
   }

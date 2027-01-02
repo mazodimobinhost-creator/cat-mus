@@ -2,6 +2,8 @@
 // Every track: { id, title, artist, album, artwork, preview, previewStandard, quality, source,
 //                releaseDate, duration, explicit, itunesId, deezerId, genre, videoOnly, videoId }
 
+import { scSearch } from './providers/soundcloud.js';
+
 export const ITUNES = 'https://itunes.apple.com';
 export const DEEZER = 'https://api.deezer.com';
 const UA = 'Mozilla/5.0 (compatible; CatMusic/1.0; +https://catmusic.example)';
@@ -260,14 +262,23 @@ export async function searchRemixes(q, ytSearch) {
   const terms = REMIX_SUFFIXES.map((s) => `${base} ${s}`);
   const itunesJobs = terms.map((t) => searchItunes(t, 8).catch(() => []));
   const deezerJobs = terms.map((t) => searchDeezer(t, 8).catch(() => []));
+  const scJobs = [
+    scSearch(`${base} remix`, 30).catch(() => []),
+    scSearch(`${base} ریمیکس`, 30).catch(() => []),
+    scSearch(`${base} remix ریمیکس`, 20).catch(() => []),
+  ];
   const ytJobs = [
     ytSearch ? ytSearch(`${base} remix`, { limit: 4 }).catch(() => []) : Promise.resolve([]),
     ytSearch ? ytSearch(`${base} ریمیکس`, { limit: 4 }).catch(() => []) : Promise.resolve([]),
   ];
-  const [itRes, dzRes, ytRes] = await Promise.all([Promise.all(itunesJobs), Promise.all(deezerJobs), Promise.all(ytJobs)]);
+  const [itRes, dzRes, scRes, ytRes] = await Promise.all([Promise.all(itunesJobs), Promise.all(deezerJobs), Promise.all(scJobs), Promise.all(ytJobs)]);
   const lists = [];
   terms.forEach((_, i) => lists.push(itRes[i], dzRes[i]));
-  const audio = dedupeRemixes(mergeTracks(lists, 60), 34);
+  // SoundCloud remixes (many unknown Persian remixes only exist there).
+  const scRemixes = (scRes.flat() || []).filter((t) => t && REMIX_MARKER.test(`${t.title || ''} ${t.album || ''}`));
+  const audio = dedupeRemixes([...scRemixes, ...mergeTracks(lists, 60)], 34).sort(
+    (a, b) => (REMIX_MARKER.test(b.title || '') ? 1 : 0) - (REMIX_MARKER.test(a.title || '') ? 1 : 0)
+  );
   const ytItems = dedupeRemixes(
     (ytRes.flat() || []).map((c) => fromYoutube(c, { remix: true })),
     8

@@ -450,6 +450,7 @@ const FA = {
 
   // ---- v1.0.3 redesign ----
   'np.devices': 'دستگاه‌های موجود',
+  'np.more': 'گزینه‌های بیشتر',
   'np.fullLyrics': 'متن کامل',
   'np.contextTrack': 'در حال پخش',
   'home.greetMorning': 'صبح بخیر',
@@ -1057,6 +1058,7 @@ const EN = {
 
   // ---- v1.0.3 redesign ----
   'np.devices': 'Devices Available',
+  'np.more': 'More options',
   'np.fullLyrics': 'Full Lyrics',
   'np.contextTrack': 'Now Playing',
   'home.greetMorning': 'Good morning',

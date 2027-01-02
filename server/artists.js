@@ -5,7 +5,7 @@ import { normKey, dedupeTracks } from './catalog.js';
 import { sameArtist } from './artist.js';
 import * as itunes from './providers/itunes.js';
 import * as deezer from './providers/deezer.js';
-import { scSearch } from './providers/soundcloud.js';
+import { scSearch, scArtist, scUser, scSearchUsers } from './providers/soundcloud.js';
 import { getEntity, saveEntity } from './catalogStore.js';
 import { findSeedArtist, seedArtistProfile, aliasNames, normText, isPersian } from './seedCatalog.js';
 
@@ -118,10 +118,33 @@ export async function findArtist(q) {
     }
     return { ...info, id: info?.id || query, name, nameFa: '', ids };
   }
+  const scId = query.match(/^sc:artist:(\d+)$/);
+  if (scId) {
+    const prof = await scUser(scId[1], 100).catch(() => null);
+    if (!prof || !prof.user) return null;
+    return { id: query, seedId: null, name: prof.user.username || query, nameFa: '', aliases: [prof.user.username, prof.user.fullName].filter(Boolean), artwork: prof.user.avatarUrl || '', genre: '', source: 'soundcloud', ids: {}, scUser: prof.user, scTracks: prof.tracks };
+  }
   const { dz, it, ids } = await providerIdsFor(names);
-  if (!seedA && !dz && !it) return null;
+  if (!seedA && !dz && !it) {
+    // Unknown artist (not in the seed catalog or iTunes/Deezer): build the artist from SoundCloud.
+    const sc = await scArtist(query, { aliases: names }).catch(() => null);
+    if (!sc || !sc.tracks?.length) return null;
+    return {
+      id: sc.user?.id ? `sc:artist:${sc.user.id}` : query,
+      seedId: null,
+      name: sc.user?.username || query,
+      nameFa: '',
+      aliases: names,
+      artwork: sc.user?.avatarUrl || sc.tracks.find((t) => t.artwork)?.artwork || '',
+      genre: '',
+      source: 'soundcloud',
+      ids: {},
+      scUser: sc.user || null,
+      scTracks: sc.tracks,
+    };
+  }
   return {
-    id: seedA?.id || dz?.id || it.id,
+    id: seedA?.id || dz?.id || it?.id,
     seedId: seedA?.id || null,
     name: seedA?.name || dz?.name || it?.name || query,
     nameFa: seedA?.nameFa || '',
@@ -179,19 +202,42 @@ export async function getArtistProfile(q) {
   const faName = artist.nameFa || names.find((n) => isPersian(n)) || '';
   const ids = await discographyFor(artist);
 
-  const [dzTop, itTracks, scTracks, dzAlbums, itAlbums, bio, wikiAlt] = await Promise.all([
+  // SoundCloud: the artist's own user uploads + track search in both scripts (wide results,
+  // because many unknown Iranian rappers and remixes only exist on SoundCloud).
+  const scTerms = [...new Set([latin, rawQ, faName, artist.name, ...(artist.aliases || [])].filter(Boolean))];
+  const scOwn = artist.scTracks ? Promise.resolve({ user: artist.scUser || null, tracks: artist.scTracks }) : scArtist(rawQ, { aliases: names }).catch(() => null);
+  const [dzTop, itTracks, scProfile, scSearchLists, dzAlbums, itAlbums, bio, wikiAlt] = await Promise.all([
     ids.deezer ? deezer.artistTop(ids.deezer, 100) : Promise.resolve([]),
     ids.itunes ? itunes.artistTracks(ids.itunes, 200) : Promise.resolve([]),
-    scSearch(latin, 10).catch(() => []),
+    scOwn,
+    Promise.all(scTerms.slice(0, 2).map((n) => scSearch(n, 30).catch(() => []))),
     ids.deezer ? deezer.artistAlbums(ids.deezer) : Promise.resolve([]),
     ids.itunes ? itunes.artistAlbums(ids.itunes) : Promise.resolve([]),
     getEntity(`${artist.id}:bio`).catch(() => null).then((saved) => saved?.text ? saved : biography(latin)),
     faName ? Promise.resolve('') : altName(latin),
   ]);
+  const scOwnTracks = Array.isArray(scProfile?.tracks) ? scProfile.tracks : [];
+  const scTracks = [...scOwnTracks, ...(scSearchLists.flat() || [])];
+  if (scProfile?.user && !artist.artwork) artist.artwork = scProfile.user.avatarUrl || '';
 
   const isKnown = (t) => {
     if (!t || !t.artist) return false;
     return names.some((n) => sameArtist(t.artist, n)) || sameArtist(t.artist, latin);
+  };
+  // SoundCloud tracks: the artist's own uploads, or uploads whose title / uploader has the artist name.
+  const SC_NOISE = /\b(type beat|instrumental|karaoke|reaction|mashup|compilation|best of|podcast|slowed|sped up|nightcore|8d|bass boosted)\b|کاور|میکس ?خفن|گلچین/i;
+  const nameIn = (hay, nn) => {
+    if (!hay || !nn) return false;
+    const h = normText(hay);
+    const n = normText(nn);
+    return h === n || ` ${h} `.includes(` ${n} `) || (n.length >= 4 && h.includes(n));
+  };
+  const ownIds = new Set(scOwnTracks.map((t) => t.id));
+  const scKnown = (t) => {
+    if (!t || !t.title) return false;
+    if (ownIds.has(t.id)) return true;
+    if (SC_NOISE.test(t.title)) return false;
+    return names.some((n) => sameArtist(t.uploader || '', n) || sameArtist(t.artist || '', n) || nameIn(t.title, n));
   };
 
   // ---- seed catalog tracks/albums first (they carry both scripts and work without any relay) ----
@@ -208,7 +254,10 @@ export async function getArtistProfile(q) {
     mergedTracks.push(t);
   };
   for (const t of sp?.tracks || []) addTrack(t);
-  for (const t of dedupeTracks([...dzTop, ...itTracks, ...(Array.isArray(scTracks) ? scTracks : [])])) {
+  for (const t of dedupeTracks([...scTracks])) {
+    if (scKnown(t)) addTrack(t);
+  }
+  for (const t of dedupeTracks([...dzTop, ...itTracks])) {
     if (isKnown(t)) addTrack(t);
   }
 
@@ -247,13 +296,13 @@ export async function getArtistProfile(q) {
     nameAlt: finalAlt,
     nameFa: faName || seedA?.nameFa || '',
     nameEn: providerName,
-    artwork: artist.artwork || mergedTracks.find((t) => t.artwork)?.artwork || sp?.artwork || '',
+    artwork: artist.artwork || scProfile?.user?.avatarUrl || mergedTracks.find((t) => t.artwork)?.artwork || sp?.artwork || '',
     genre: artist.genre || sp?.genre || '',
     biography: bio || null,
     source: artist.source || 'catalog',
     ids,
     popular,
-    tracks: mergedTracks.slice(0, 160),
+    tracks: mergedTracks.slice(0, 220),
     albums: albums.slice(0, 60),
     singles: singles.slice(0, 60),
     collaborations,

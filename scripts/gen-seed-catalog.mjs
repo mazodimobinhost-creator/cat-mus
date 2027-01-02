@@ -1,6 +1,7 @@
 // Generates src/lib/seedCatalog.json — the bundled starter catalog for common Persian and
 // international artists (aliases in both scripts, albums, singles and tracks).
 import fs from 'node:fs';
+import { P_EXTRA } from './seed-extra.mjs';
 
 // [name, nameFa, genre, [[albumTitle, albumTitleFa, year, type, [[title, titleFa, duration], ...]], ...]]
 const P = [
@@ -242,7 +243,7 @@ const slug = (s) =>
     .replace(/^-+|-+$/g, '');
 
 const out = { version: 1, artists: [] };
-for (const [name, nameFaRaw, genre, albums] of P) {
+for (const [name, nameFaRaw, genre, albums] of [...P, ...P_EXTRA]) {
   const nameFa = nameFaRaw || FA_ALIAS[name] || '';
   const aid = 'seed:artist:' + slug(name);
   const a = {

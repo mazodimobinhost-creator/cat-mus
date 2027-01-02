@@ -75,7 +75,8 @@ const DEFAULT_SETTINGS = {
   autoCache: true,
   wifiOnly: false,
   notifications: true,
-  canvas: true,
+  canvas: false,
+  canvasExplicit: false,
   alarm: { enabled: false, time: '07:00', track: null, lastFired: '' },
 };
 

@@ -16,8 +16,9 @@ length through SoundCloud's own player, otherwise the 30-second preview plays.
 
 ## How to set the relay in the app
 
-- **Settings → About → Relay address**: put `https://your-relay.example.com` (and Save). The app
-  reloads and uses it for playback, streams and video lookup.
+- **Default**: since 1.0.6 the app ships with `https://repo-two-tawny-61.vercel.app` as both the
+  relay and the server address, so nothing has to be typed. Change it in
+  **Settings → About → Relay address / Server address** (and Save).
 - **Server address** in the same screen is still used for catalog search, accounts and lyrics.
   When *Relay address* is empty, the *Server address* is used as the relay too.
 - **Baked in at build time** (so the user does not need to type it):
