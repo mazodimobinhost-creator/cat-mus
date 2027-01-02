@@ -430,12 +430,41 @@ async function withSoundCloudEntities(data, q) {
   const already = (data.tracks || []).some((t) => t.source === 'soundcloud') && (data.artists || []).some((a) => a.source === 'soundcloud');
   if (already) return data;
   const names = aliasNames(q);
+  // 1) Merge the bundled catalog (client side) so new seed artists show even on an older relay.
+  const artists = [...(data.artists || [])];
+  const albums = [...(data.albums || [])];
+  const tracks = [...(data.tracks || [])];
+  const taken = new Set(artists.flatMap((a) => [normText(a.name), normText(a.nameAlt || '')]));
+  const seenAl = new Set(albums.map((a) => normKey(a.title)));
+  const seenIds = new Set(tracks.map((t) => t.id));
+  const seenKeys = new Set(tracks.map((t) => normKey(t.title, t.artist)));
+  const seedLists = [seedSearch(q, { limit: 40 }), ...names.slice(1).map((n) => seedSearch(n, { limit: 40 }))];
+  for (const s of seedLists) {
+    for (const a of s.artists || []) {
+      const k = normText(a.name);
+      if (taken.has(k) || taken.has(normText(a.nameAlt || ''))) continue;
+      taken.add(k);
+      if (artists.length < 14) artists.unshift(a);
+    }
+    for (const al of s.albums || []) {
+      const k = normKey(al.title);
+      if (seenAl.has(k)) continue;
+      seenAl.add(k);
+      albums.push(al);
+    }
+    for (const t of s.tracks || []) {
+      const k = normKey(t.playTitle || t.title, t.playArtist || t.artist);
+      if (seenIds.has(t.id) || seenKeys.has(k)) continue;
+      seenIds.add(t.id);
+      seenKeys.add(k);
+      tracks.unshift(t);
+    }
+  }
+  // 2) Merged SoundCloud tracks and SoundCloud artist cards.
   const lists = await Promise.all(names.slice(0, 2).map((n) => relayScSearch(n, 40)));
   const sc = lists.flat();
-  if (!sc.length) return data;
+  if (!sc.length) return { ...data, artists, albums, tracks: tracks.slice(0, 80) };
   const scOk = sc.filter((t) => t && t.title && !SC_SKIP.test(t.title) && (scTextHit(t.title, names) || scHayHit(t.uploader || t.artist || '', names)));
-  const seenIds = new Set((data.tracks || []).map((t) => t.id));
-  const seenKeys = new Set((data.tracks || []).map((t) => normKey(t.title, t.artist)));
   const extraTracks = [];
   for (const t of scOk) {
     const k = normKey(t.title, t.artist);
@@ -444,8 +473,6 @@ async function withSoundCloudEntities(data, q) {
     seenKeys.add(k);
     extraTracks.push(t);
   }
-  const artists = [...(data.artists || [])];
-  const taken = new Set(artists.flatMap((a) => [normText(a.name), normText(a.nameAlt || '')]));
   const uploaders = new Map();
   for (const t of scOk) {
     const u = t.uploader || t.artist || '';
@@ -462,7 +489,7 @@ async function withSoundCloudEntities(data, q) {
     const label = String(q || '').trim();
     artists.push({ id: label, kind: 'artist', name: label, nameAlt: '', artwork: scOk[0].artwork || '', genre: '', source: 'soundcloud', ids: {}, fans: 0, rank: 1 });
   }
-  return { ...data, artists, tracks: [...(data.tracks || []), ...extraTracks].slice(0, 80) };
+  return { ...data, artists, albums, tracks: [...tracks, ...extraTracks].slice(0, 80) };
 }
 
 /** Build / extend an artist profile with SoundCloud uploads (unknown artists included). */
@@ -491,7 +518,22 @@ async function withSoundCloudArtist(base, idOrName) {
     const seen = new Set();
     scTracks = [...byUser, ...extra].filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
   }
+  if (!base) {
+    const seedA = findSeedArtist(raw);
+    if (seedA) base = seedArtistProfile(seedA);
+  }
+  const albums = [...(base?.albums || [])];
+  const singles = [...(base?.singles || [])];
+  if (base && !(base.tracks || []).length) {
+    // Seed artist with an album title query: still show its albums.
+    for (const al of [...albums, ...singles]) {
+      for (const t of al.tracks || []) if (!base.tracks.some((x) => x.id === t.id)) base.tracks.push(t);
+    }
+  }
   if (!base && !scTracks.length) return null;
+  if (!base) {
+    if (!scTracks.length) return null;
+  }
   const merged = [...(base?.tracks || [])];
   const seenIds = new Set(merged.map((t) => t.id));
   const seenKeys = new Set(merged.map((t) => normKey(t.playTitle || t.title, t.playArtist || t.artist)));
